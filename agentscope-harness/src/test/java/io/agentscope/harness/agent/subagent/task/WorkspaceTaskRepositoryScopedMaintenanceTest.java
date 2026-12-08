@@ -89,7 +89,7 @@ class WorkspaceTaskRepositoryScopedMaintenanceTest {
                 new RemoteFilesystemSpec(store)
                         .isolationScope(scope)
                         .toFilesystem(workspace, "parent", namespaces);
-        return new WorkspaceManager(workspace, filesystem, null, namespaces);
+        return new WorkspaceManager(workspace, filesystem, namespaces);
     }
 
     private WorkspaceTaskRepository repository(WorkspaceManager manager) {

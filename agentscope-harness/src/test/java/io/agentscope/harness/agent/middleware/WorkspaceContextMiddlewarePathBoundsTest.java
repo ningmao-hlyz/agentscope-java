@@ -105,7 +105,7 @@ class WorkspaceContextMiddlewarePathBoundsTest {
                 new LocalFilesystemSpec()
                         .project(project)
                         .toFilesystem(workspace, namespaceFactory);
-        WorkspaceManager wm = track(new WorkspaceManager(workspace, fs, null, namespaceFactory));
+        WorkspaceManager wm = track(new WorkspaceManager(workspace, fs, namespaceFactory));
         WorkspaceContextMiddleware mw = new WorkspaceContextMiddleware(wm);
         RuntimeContext rc = RuntimeContext.builder().sessionId("session-1").build();
 

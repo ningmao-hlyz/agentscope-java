@@ -204,6 +204,12 @@ Each segment is then bucketed by `IsolationScope` (`USER` → `agents/<agentId>/
 
 Effect: **writes always go to Remote; reads check Remote first, fall back to the local template**. That is the "two-layer read architecture" described in [Workspace](/dev/en/docs/harness/workspace) instantiated for Remote mode — the local `<workspace>/AGENTS.md` is a seed (synced via team git), and Remote takes over as soon as it has been written to.
 
+### How listing works under Remote mode
+
+`ls`, `glob`, `grep` and `exists(path)` read the store directly, using a prefix scan (`BaseStore.listKeys`) rather than a namespace-wide walk. `ls` and `glob` then fetch values only for the entries they are about to return, so size and mtime are real while the cost stays proportional to the directory. `grep` fetches the candidate files it needs to search. `delete` and `move` start from that prefix too, so they list keys instead of reading the namespace.
+
+The store is the only authority: a write from another replica is visible immediately, and a store failure surfaces as an error instead of a stale answer.
+
 ## 4. Skill marketplaces: which `SkillRepository` to pick
 
 Skills compose from low to high priority (details in [Skill](/dev/en/docs/harness/skill)):

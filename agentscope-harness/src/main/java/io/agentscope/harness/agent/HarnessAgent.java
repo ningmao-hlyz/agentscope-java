@@ -148,7 +148,6 @@ import io.agentscope.harness.agent.tools.McpServerRegistrationListener;
 import io.agentscope.harness.agent.tools.ToolFilter;
 import io.agentscope.harness.agent.tools.ToolsConfig;
 import io.agentscope.harness.agent.tools.ToolsConfigLoader;
-import io.agentscope.harness.agent.workspace.WorkspaceIndex;
 import io.agentscope.harness.agent.workspace.WorkspaceManager;
 import io.agentscope.harness.agent.workspace.WorkspacePathNormalizer;
 import io.agentscope.harness.agent.workspace.plan.PlanModeManager;
@@ -214,7 +213,6 @@ public class HarnessAgent implements Agent, AutoCloseable {
     private final String namespaceAgentId;
     private final WorkspaceManager workspaceManager;
     private final BiFunction<String, String, WorkspaceManager> workspaceFactory;
-    private final WorkspaceIndex ownedWorkspaceIndex;
     private final SandboxContext defaultSandboxContext;
     private final CompactionMiddleware compactionHook;
     private final SandboxLifecycleMiddleware sandboxLifecycleMw;
@@ -251,7 +249,6 @@ public class HarnessAgent implements Agent, AutoCloseable {
             String namespaceAgentId,
             WorkspaceManager workspaceManager,
             BiFunction<String, String, WorkspaceManager> workspaceFactory,
-            WorkspaceIndex ownedWorkspaceIndex,
             SandboxContext defaultSandboxContext,
             CompactionMiddleware compactionHook,
             SandboxLifecycleMiddleware sandboxLifecycleMw,
@@ -271,7 +268,6 @@ public class HarnessAgent implements Agent, AutoCloseable {
         this.ownedMcpToolkit = ownedMcpToolkit;
         this.workspaceManager = workspaceManager;
         this.workspaceFactory = workspaceFactory;
-        this.ownedWorkspaceIndex = ownedWorkspaceIndex;
         this.defaultSandboxContext = defaultSandboxContext;
         this.compactionHook = compactionHook;
         this.sandboxLifecycleMw = sandboxLifecycleMw;
@@ -542,14 +538,8 @@ public class HarnessAgent implements Agent, AutoCloseable {
                 closeOwnedAgentSpawnTool();
             }
         } finally {
-            try {
-                if (ownedWorkspaceIndex != null) {
-                    ownedWorkspaceIndex.close();
-                }
-            } finally {
-                ownedMcpToolkit.closeMcpClients();
-                delegate.close();
-            }
+            ownedMcpToolkit.closeMcpClients();
+            delegate.close();
         }
     }
 
@@ -3055,7 +3045,7 @@ public class HarnessAgent implements Agent, AutoCloseable {
                 filesystem = withFilesystemRoutes(filesystem, filesystemRoutes);
             }
             WorkspaceManager wsManager =
-                    new WorkspaceManager(resolvedWorkspace, filesystem, null, nsFactory);
+                    new WorkspaceManager(resolvedWorkspace, filesystem, nsFactory);
             wsManager.validate();
 
             final AbstractFilesystem sharedFilesystemRef = filesystem;
@@ -3069,7 +3059,7 @@ public class HarnessAgent implements Agent, AutoCloseable {
                         AbstractFilesystem ctxFs =
                                 new io.agentscope.harness.agent.filesystem.BakedContextFilesystem(
                                         sharedFilesystemRef, bakedRc);
-                        return new WorkspaceManager(capturedWorkspace, ctxFs, null, ctxNs);
+                        return new WorkspaceManager(capturedWorkspace, ctxFs, ctxNs);
                     };
 
             // ---- MessageBus / AsyncToolRegistry: workspace defaults ----
@@ -3563,7 +3553,6 @@ public class HarnessAgent implements Agent, AutoCloseable {
                     resolvedAgentId,
                     wsManager,
                     workspaceFactoryFn,
-                    null,
                     defaultSandboxContext,
                     compactionHook,
                     sandboxLifecycleMw,

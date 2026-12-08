@@ -203,6 +203,12 @@ DistributedStore jdbcStore = JdbcDistributedStore.create(dataSource);
 
 效果：**写永远落 Remote，读优先 Remote、没有再退回本地模板**。这就是 [Workspace](/dev/zh/docs/harness/workspace) 文档里讲的"两层读架构"在 Remote 模式下的具体形态——本地 `<workspace>/AGENTS.md` 是种子（团队 git 同步），Remote 一旦写入就接管。
 
+### Remote 模式下列举是怎么走的
+
+`ls` / `glob` / `grep` / `exists(path)` 直接读 store，用前缀扫描（`BaseStore.listKeys`）而不是整段 namespace 遍历。`ls` / `glob` 只对本次要返回的条目再取一次值，所以 size 和 mtime 是真实值，代价与目录大小成正比；`grep` 只取需要搜的候选文件内容。`delete` / `move` 也从同一前缀出发，只列 key，不读整个 namespace。
+
+store 是唯一权威：别的副本写的能立刻看到，store 故障会如实报错而不是返回陈旧结果。
+
 ## 4. Skill 集中管理：选哪种 SkillRepository
 
 Skill 优先级从低到高合成（详见 [技能](/dev/zh/docs/harness/skill)）：
