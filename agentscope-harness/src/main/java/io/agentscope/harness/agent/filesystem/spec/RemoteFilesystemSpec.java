@@ -24,7 +24,6 @@ import io.agentscope.harness.agent.filesystem.local.LocalFilesystemWithShell;
 import io.agentscope.harness.agent.filesystem.remote.RemoteFilesystem;
 import io.agentscope.harness.agent.filesystem.remote.store.BaseStore;
 import io.agentscope.harness.agent.filesystem.remote.store.NamespaceFactory;
-import io.agentscope.harness.agent.workspace.WorkspaceIndex;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -79,7 +78,6 @@ public class RemoteFilesystemSpec {
     private final Set<String> extraSharedPrefixes = new LinkedHashSet<>();
     private String anonymousUserId = "_default";
     private IsolationScope isolationScope = IsolationScope.USER;
-    private WorkspaceIndex workspaceIndex = null;
     private boolean sharedLocalWorkspace = false;
 
     /**
@@ -181,15 +179,6 @@ public class RemoteFilesystemSpec {
 
     public IsolationScope getIsolationScope() {
         return isolationScope;
-    }
-
-    /**
-     * Sets the workspace index for accelerating remote filesystem reads (ls/glob/exists/grep).
-     * If not set, the remote filesystem falls back to full store scans.
-     */
-    public RemoteFilesystemSpec workspaceIndex(WorkspaceIndex index) {
-        this.workspaceIndex = index;
-        return this;
     }
 
     /**
@@ -332,7 +321,7 @@ public class RemoteFilesystemSpec {
                     ns.add(routeSegment);
                     return ns;
                 };
-        return new RemoteFilesystem(store, extended).withIndex(workspaceIndex);
+        return new RemoteFilesystem(store, extended);
     }
 
     private static String routeSegmentFromPrefix(String normalizedPrefix) {

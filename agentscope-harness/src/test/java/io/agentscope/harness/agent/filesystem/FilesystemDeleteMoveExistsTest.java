@@ -150,6 +150,17 @@ class FilesystemDeleteMoveExistsTest {
     }
 
     @Test
+    void store_existsAcceptsEitherKeyShape() {
+        InMemoryStore s = new InMemoryStore();
+        s.put(List.of("ns"), "memory/relative.md", Map.of("content", "x"));
+        RemoteFilesystem fs = new RemoteFilesystem(s, List.of("ns"));
+
+        assertTrue(fs.exists(RT, "/memory/relative.md"));
+        assertTrue(fs.exists(RT, "memory/relative.md"));
+        assertFalse(fs.exists(RT, "/memory/missing.md"));
+    }
+
+    @Test
     void store_move_file() {
         InMemoryStore s = storeWith("/src.txt", "data");
         RemoteFilesystem fs = new RemoteFilesystem(s, List.of("ns"));
@@ -161,10 +172,66 @@ class FilesystemDeleteMoveExistsTest {
     }
 
     @Test
+    void store_move_subtreeToRootDoesNotDoubleTheSlash() {
+        InMemoryStore s = storeWith("/memory/src.txt", "data");
+        RemoteFilesystem fs = new RemoteFilesystem(s, List.of("ns"));
+
+        assertTrue(fs.move(RT, "/memory", "/").isSuccess());
+
+        assertNull(s.get(List.of("ns"), "/memory/src.txt"));
+        assertNotNull(s.get(List.of("ns"), "/src.txt"));
+        assertNull(s.get(List.of("ns"), "//src.txt"));
+    }
+
+    @Test
     void store_move_missingSource() {
         RemoteFilesystem fs = new RemoteFilesystem(new InMemoryStore(), List.of("ns"));
         WriteResult result = fs.move(RT, "/missing.txt", "/dst.txt");
         assertFalse(result.isSuccess());
+    }
+
+    @Test
+    void store_exists_root_isTrueForEitherKeyShape() {
+        InMemoryStore relative = new InMemoryStore();
+        relative.put(List.of("ns"), "memory/a.md", Map.of("content", "x", "encoding", "utf-8"));
+        assertTrue(new RemoteFilesystem(relative, List.of("ns")).exists(RT, "/"));
+
+        InMemoryStore slashed = storeWith("/memory/a.md", "x");
+        assertTrue(new RemoteFilesystem(slashed, List.of("ns")).exists(RT, "/"));
+    }
+
+    @Test
+    void store_delete_removesSubtreeInBothKeyShapes() {
+        InMemoryStore s = new InMemoryStore();
+        s.put(List.of("ns"), "memory/a.md", Map.of("content", "a", "encoding", "utf-8"));
+        s.put(List.of("ns"), "/memory/nested/b.md", Map.of("content", "b", "encoding", "utf-8"));
+        s.put(List.of("ns"), "other/c.md", Map.of("content", "c", "encoding", "utf-8"));
+        RemoteFilesystem fs = new RemoteFilesystem(s, List.of("ns"));
+
+        assertTrue(fs.delete(RT, "/memory").isSuccess());
+        assertNull(s.get(List.of("ns"), "memory/a.md"));
+        assertNull(s.get(List.of("ns"), "/memory/nested/b.md"));
+        assertNotNull(s.get(List.of("ns"), "other/c.md"));
+    }
+
+    @Test
+    void store_delete_root_keepsTheNamespace() {
+        InMemoryStore s = storeWith("/memory/a.md", "x");
+        RemoteFilesystem fs = new RemoteFilesystem(s, List.of("ns"));
+
+        assertTrue(fs.delete(RT, "/").isSuccess());
+        assertNotNull(s.get(List.of("ns"), "/memory/a.md"));
+    }
+
+    @Test
+    void store_move_rewritesRelativeKeysUnderTheTarget() {
+        InMemoryStore s = new InMemoryStore();
+        s.put(List.of("ns"), "memory/a.md", Map.of("content", "a", "encoding", "utf-8"));
+        RemoteFilesystem fs = new RemoteFilesystem(s, List.of("ns"));
+
+        assertTrue(fs.move(RT, "/memory", "/archive").isSuccess());
+        assertNull(s.get(List.of("ns"), "memory/a.md"));
+        assertNotNull(s.get(List.of("ns"), "/archive/a.md"));
     }
 
     // ================================================================

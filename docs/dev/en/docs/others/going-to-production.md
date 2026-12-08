@@ -164,8 +164,7 @@ HarnessAgent agent = HarnessAgent.builder()
         .workspace(workspace)
         .distributedStore(store)           // auto-wires stateStore + baseStore
         .filesystem(new RemoteFilesystemSpec() // baseStore injected from store
-                .isolationScope(IsolationScope.USER)
-                .workspaceIndex(WorkspaceIndex.open(workspace)))  // speeds up ls/glob
+                .isolationScope(IsolationScope.USER))
         .build();
 
 // Or with JDBC:
@@ -204,14 +203,6 @@ Each segment is then bucketed by `IsolationScope` (`USER` → `agents/<agentId>/
 `RemoteFilesystemSpec.toFilesystem(...)` actually produces a `CompositeFilesystem`: a base `LocalFilesystem` without shell (fallback for local templates) plus one `OverlayFilesystem` per route (upper = `RemoteFilesystem`, lower = read-only `LocalFilesystem` template).
 
 Effect: **writes always go to Remote; reads check Remote first, fall back to the local template**. That is the "two-layer read architecture" described in [Workspace](/dev/en/docs/harness/workspace) instantiated for Remote mode — the local `<workspace>/AGENTS.md` is a seed (synced via team git), and Remote takes over as soon as it has been written to.
-
-### `WorkspaceIndex`: optional SQLite index
-
-```java
-.filesystem(new RemoteFilesystemSpec(store).workspaceIndex(WorkspaceIndex.open(workspace)))
-```
-
-Speeds up `ls` / `glob` / `exists` / `grep` under Remote mode — without it every call scans the full KV. `WorkspaceIndex` is a best-effort SQLite file (under `<workspace>/.index/`), failures degrade silently without affecting correctness.
 
 ## 4. Skill marketplaces: which `SkillRepository` to pick
 
@@ -392,7 +383,7 @@ Pulling the single-component picks above into one table:
 | Concern | Recommended combo |
 |---------|-------------------|
 | Sessions / `AgentState` | `RedisDistributedStore` or a mixed `DistributedStore` injecting `AgentStateStore`; `(userId, sessionId)` carries tenant/user/agent dimensions |
-| Workspace files | `BaseStore` injected by `distributedStore(...)` + `RemoteFilesystemSpec` + `WorkspaceIndex` + `IsolationScope.USER` |
+| Workspace files | `BaseStore` injected by `distributedStore(...)` + `RemoteFilesystemSpec` + `IsolationScope.USER` |
 | Large objects / snapshots | Use `OssDistributedStore.sandboxSnapshotSpec()` in a mixed `DistributedStore` (do not write large snapshots to Redis) |
 | Cross-node sandbox sharing | AgentRun + NAS mount, or self-managed K8s + `SandboxExecutionGuard` injected by `distributedStore(...)` |
 | Skill governance | `MysqlSkillRepository(writeable=false)` or `NacosSkillRepository`; disable agent-side autoPromote |

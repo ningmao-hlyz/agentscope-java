@@ -163,8 +163,7 @@ HarnessAgent agent = HarnessAgent.builder()
         .workspace(workspace)
         .distributedStore(store)           // 自动注入 stateStore + baseStore
         .filesystem(new RemoteFilesystemSpec() // baseStore 由 store 自动注入
-                .isolationScope(IsolationScope.USER)
-                .workspaceIndex(WorkspaceIndex.open(workspace)))  // 加速 ls/glob
+                .isolationScope(IsolationScope.USER))
         .build();
 
 // 或者用 JDBC store：
@@ -203,14 +202,6 @@ DistributedStore jdbcStore = JdbcDistributedStore.create(dataSource);
 `RemoteFilesystemSpec.toFilesystem(...)` 实际产出的是 `CompositeFilesystem`：底层一个不带 shell 的 `LocalFilesystem`（兜底读本地模板），顶层每条路由是一个 `OverlayFilesystem`（上层 `RemoteFilesystem` + 下层只读 `LocalFilesystem` 模板）。
 
 效果：**写永远落 Remote，读优先 Remote、没有再退回本地模板**。这就是 [Workspace](/dev/zh/docs/harness/workspace) 文档里讲的"两层读架构"在 Remote 模式下的具体形态——本地 `<workspace>/AGENTS.md` 是种子（团队 git 同步），Remote 一旦写入就接管。
-
-### `WorkspaceIndex`：可选 SQLite 索引
-
-```java
-.filesystem(new RemoteFilesystemSpec(store).workspaceIndex(WorkspaceIndex.open(workspace)))
-```
-
-加速 Remote 模式下的 `ls` / `glob` / `exists` / `grep`——不开的话每次都全表扫 KV。WorkspaceIndex 是 best-effort 的 SQLite 文件（落在 `<workspace>/.index/`），失败会自动降级，不影响功能。
 
 ## 4. Skill 集中管理：选哪种 SkillRepository
 
@@ -393,7 +384,7 @@ HarnessAgent.builder()
 | 关注点 | 推荐组合 |
 |-------|----------|
 | 会话 / `AgentState` | `RedisDistributedStore` 或混合 `DistributedStore` 注入 `AgentStateStore`；`(userId, sessionId)` 承载租户/用户/agent 维度 |
-| 工作区文件 | `distributedStore(...)` 注入 `BaseStore` + `RemoteFilesystemSpec` + `WorkspaceIndex` + `IsolationScope.USER` |
+| 工作区文件 | `distributedStore(...)` 注入 `BaseStore` + `RemoteFilesystemSpec` + `IsolationScope.USER` |
 | 大对象 / 快照 | 混合 `DistributedStore` 中使用 `OssDistributedStore.sandboxSnapshotSpec()`（不要把大快照写 Redis） |
 | 跨节点 sandbox 共享 | AgentRun + NAS mount，或自管 K8s + `distributedStore(...)` 注入的 `SandboxExecutionGuard` |
 | Skill 治理 | `MysqlSkillRepository(writeable=false)` 或 `NacosSkillRepository`；agent 端禁用 autoPromote |
