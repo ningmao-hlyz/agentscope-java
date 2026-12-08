@@ -64,6 +64,26 @@ class CosBaseStoreTest {
     }
 
     @Test
+    void listKeysUsesObjectPrefixAndSkipsVersionObjects() {
+        COSObjectSummary a = new COSObjectSummary();
+        a.setKey("test/store/ws/memory/a.md.json");
+        COSObjectSummary b = new COSObjectSummary();
+        b.setKey("test/store/ws/memory/b.md.json");
+        COSObjectSummary version = new COSObjectSummary();
+        version.setKey("test/store/ws/memory/a.md.version");
+
+        ObjectListing page = mock(ObjectListing.class);
+        when(page.getObjectSummaries()).thenReturn(List.of(a, b, version));
+        when(page.isTruncated()).thenReturn(false);
+        when(mockCos.listObjects(any(ListObjectsRequest.class))).thenReturn(page);
+
+        assertEquals(
+                List.of("memory/a.md", "memory/b.md"),
+                store.listKeys(List.of("ws"), "memory/", 10, 0));
+        assertEquals(List.of("memory/b.md"), store.listKeys(List.of("ws"), "memory/", 1, 1));
+    }
+
+    @Test
     void builderRejectsNullClient() {
         assertThrows(
                 NullPointerException.class, () -> CosBaseStore.builder().bucketName("b").build());
@@ -273,6 +293,59 @@ class CosBaseStoreTest {
     }
 
     // ---- helpers ----
+
+    @Test
+    void getManyKeepsKeyOrderAndSkipsMissingItems() {
+        String aData = "test/store/ns1/a.json";
+        String bData = "test/store/ns1/b.json";
+        when(mockCos.getObjectMetadata(any(String.class), any(String.class)))
+                .thenReturn(new ObjectMetadata());
+        notFound("test/store/ns1/missing.json");
+        when(mockCos.getObject(any(GetObjectRequest.class)))
+                .thenAnswer(
+                        inv -> {
+                            String key = ((GetObjectRequest) inv.getArgument(0)).getKey();
+                            if (key.equals(aData)) {
+                                return cosObjectWith("{\"name\":\"a\"}");
+                            }
+                            if (key.equals(bData)) {
+                                return cosObjectWith("{\"name\":\"b\"}");
+                            }
+                            return cosObjectWith("5");
+                        });
+
+        List<StoreItem> items = store.getMany(List.of("ns1"), List.of("b", "missing", "a"));
+
+        assertEquals(2, items.size());
+        assertEquals("b", items.get(0).key());
+        assertEquals("a", items.get(1).key());
+        assertEquals("a", items.get(1).value().get("name"));
+    }
+
+    @Test
+    void getManyOnASingleMissingKeyReturnsEmpty() {
+        notFound("test/store/ns1/gone.json");
+
+        assertTrue(store.getMany(List.of("ns1"), List.of("gone")).isEmpty());
+    }
+
+    @Test
+    void getManyOnASingleKeyStillReturnsOneEntry() {
+        when(mockCos.getObjectMetadata(any(String.class), any(String.class)))
+                .thenReturn(new ObjectMetadata());
+        when(mockCos.getObject(any(GetObjectRequest.class)))
+                .thenAnswer(
+                        inv -> {
+                            String key = ((GetObjectRequest) inv.getArgument(0)).getKey();
+                            return cosObjectWith(
+                                    key.endsWith(".json") ? "{\"name\":\"only\"}" : "7");
+                        });
+
+        List<StoreItem> items = store.getMany(List.of("ns1"), List.of("only"));
+
+        assertEquals(1, items.size());
+        assertEquals(7L, items.get(0).version());
+    }
 
     private void notFound(String key) {
         CosServiceException ex = new CosServiceException("not found");

@@ -28,7 +28,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.aliyun.oss.OSS;
+import com.aliyun.oss.model.ListObjectsV2Request;
+import com.aliyun.oss.model.ListObjectsV2Result;
 import com.aliyun.oss.model.OSSObject;
+import com.aliyun.oss.model.OSSObjectSummary;
 import io.agentscope.harness.agent.filesystem.remote.store.StoreItem;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -52,6 +55,76 @@ class OssBaseStoreTest {
                         .bucketName("test-bucket")
                         .keyPrefix("test/store/")
                         .build();
+    }
+
+    @Test
+    void listKeysUsesObjectPrefixAndSkipsVersionObjects() {
+        OSSObjectSummary a = new OSSObjectSummary();
+        a.setKey("test/store/ws/memory/a.md.json");
+        OSSObjectSummary b = new OSSObjectSummary();
+        b.setKey("test/store/ws/memory/b.md.json");
+        OSSObjectSummary version = new OSSObjectSummary();
+        version.setKey("test/store/ws/memory/a.md.version");
+        OSSObjectSummary deep = new OSSObjectSummary();
+        deep.setKey("test/store/ws/memory/sub/c.md.json");
+
+        ListObjectsV2Result page = mock(ListObjectsV2Result.class);
+        when(page.getObjectSummaries()).thenReturn(List.of(a, b, version, deep));
+        when(page.isTruncated()).thenReturn(false);
+        when(mockOss.listObjectsV2(any(ListObjectsV2Request.class))).thenReturn(page);
+
+        assertEquals(
+                List.of("memory/a.md", "memory/b.md", "memory/sub/c.md"),
+                store.listKeys(List.of("ws"), "memory/", 10, 0));
+        // A page shorter than the limit ends the walk; offset skips within the listing.
+        assertEquals(List.of("memory/b.md"), store.listKeys(List.of("ws"), "memory/", 1, 1));
+    }
+
+    @Test
+    void getManyKeepsKeyOrderAndSkipsMissingItems() {
+        stubItem("ns1", "a", "{\"name\":\"a\"}", 1);
+        stubItem("ns1", "b", "{\"name\":\"b\"}", 2);
+        when(mockOss.doesObjectExist("test-bucket", "test/store/ns1/missing.json"))
+                .thenReturn(false);
+
+        List<StoreItem> items = store.getMany(List.of("ns1"), List.of("b", "missing", "a"));
+
+        assertEquals(2, items.size());
+        assertEquals("b", items.get(0).key());
+        assertEquals(2L, items.get(0).version());
+        assertEquals("a", items.get(1).key());
+        assertEquals("a", items.get(1).value().get("name"));
+    }
+
+    @Test
+    void getManyOnASingleMissingKeyReturnsEmpty() {
+        when(mockOss.doesObjectExist("test-bucket", "test/store/ns1/gone.json")).thenReturn(false);
+
+        assertTrue(store.getMany(List.of("ns1"), List.of("gone")).isEmpty());
+    }
+
+    @Test
+    void getManyOnASingleKeyStillReturnsOneEntry() {
+        stubItem("ns1", "only", "{\"name\":\"only\"}", 7);
+
+        List<StoreItem> items = store.getMany(List.of("ns1"), List.of("only"));
+
+        assertEquals(1, items.size());
+        assertEquals(7L, items.get(0).version());
+    }
+
+    private void stubItem(String namespace, String key, String json, long version) {
+        String dataKey = "test/store/" + namespace + "/" + key + ".json";
+        String versionKey = "test/store/" + namespace + "/" + key + ".version";
+        when(mockOss.doesObjectExist("test-bucket", dataKey)).thenReturn(true);
+        OSSObject dataObj = new OSSObject();
+        dataObj.setObjectContent(new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)));
+        when(mockOss.getObject("test-bucket", dataKey)).thenReturn(dataObj);
+        when(mockOss.doesObjectExist("test-bucket", versionKey)).thenReturn(true);
+        OSSObject versionObj = new OSSObject();
+        versionObj.setObjectContent(
+                new ByteArrayInputStream(String.valueOf(version).getBytes(StandardCharsets.UTF_8)));
+        when(mockOss.getObject("test-bucket", versionKey)).thenReturn(versionObj);
     }
 
     @Test

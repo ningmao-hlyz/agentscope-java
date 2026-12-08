@@ -56,6 +56,7 @@ import org.bson.conversions.Bson;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import org.mockito.stubbing.Answer;
@@ -273,6 +274,57 @@ class MongoBaseStoreTest {
         assertEquals(2, items.size());
         assertEquals("a", items.get(0).key());
         assertEquals("b", items.get(1).key());
+
+        // One namespace, exact match: a child namespace must not leak into the page.
+        ArgumentCaptor<Bson> filter = ArgumentCaptor.forClass(Bson.class);
+        verify(collection).find(filter.capture());
+        String rendered = filter.getValue().toBsonDocument().toJson();
+        assertTrue(rendered.contains("\"namespace\""), rendered);
+        assertFalse(rendered.contains("$gte"), rendered);
+    }
+
+    @Test
+    void listKeysReturnsKeysFromIdPrefixRange() {
+        ArrayList<Document> docs =
+                new ArrayList<>(
+                        List.of(
+                                new Document("key", "/memory/a.md"),
+                                new Document("key", "/memory/b.md")));
+        when(findIterable.into(any())).thenReturn(docs);
+
+        List<String> keys = store.listKeys(List.of("ws"), "/memory/", 100, 0);
+
+        assertEquals(List.of("/memory/a.md", "/memory/b.md"), keys);
+
+        // The listing must pin the namespace and use a range on _id (index-backed) rather than a
+        // collection scan: _id is namespacePath + key.
+        ArgumentCaptor<Bson> filter = ArgumentCaptor.forClass(Bson.class);
+        verify(collection).find(filter.capture());
+        String rendered = filter.getValue().toBsonDocument().toJson();
+        assertTrue(rendered.contains("\"namespace\""), rendered);
+        assertTrue(rendered.contains("$gte"), rendered);
+        assertTrue(rendered.contains("$lt"), rendered);
+    }
+
+    @Test
+    void getManyReturnsRequestedOrderAndSkipsMissing() {
+        ArrayList<Document> docs =
+                new ArrayList<>(
+                        List.of(
+                                new Document("key", "a")
+                                        .append("value", new Document("x", "1"))
+                                        .append("version", 3L),
+                                new Document("key", "b")
+                                        .append("value", new Document("x", "2"))
+                                        .append("version", 4L)));
+        when(findIterable.into(any())).thenReturn(docs);
+
+        List<StoreItem> items = store.getMany(List.of("ws"), List.of("b", "missing", "a"));
+
+        assertEquals(2, items.size());
+        assertEquals("b", items.get(0).key());
+        assertEquals(4L, items.get(0).version());
+        assertEquals("a", items.get(1).key());
     }
 
     @Test

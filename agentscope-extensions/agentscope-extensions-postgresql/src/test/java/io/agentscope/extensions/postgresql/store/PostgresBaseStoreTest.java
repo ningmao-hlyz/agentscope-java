@@ -335,16 +335,15 @@ class PostgresBaseStoreTest {
     }
 
     @Test
-    void searchEscapesLikeSpecialCharacters() throws SQLException {
+    void searchPinsTheExactNamespacePath() throws SQLException {
         when(resultSet.next()).thenReturn(false);
 
         PostgresBaseStore store = PostgresBaseStore.builder(dataSource).build();
-        store.search(List.of("n%s", "_under", "!bang"), 10, 0);
+        store.search(List.of("ns", "child"), 10, 0);
 
-        verify(preparedStatement).setString(eq(1), org.mockito.ArgumentMatchers.contains("n!%s"));
-        verify(preparedStatement)
-                .setString(eq(1), org.mockito.ArgumentMatchers.contains("!_under"));
-        verify(preparedStatement).setString(eq(1), org.mockito.ArgumentMatchers.contains("!!bang"));
+        // The namespace is matched exactly (0x1F after every segment), so a LIKE pattern or a
+        // segment that looks like one cannot widen the query to a child or sibling namespace.
+        verify(preparedStatement).setString(1, "ns\u001Fchild\u001F");
     }
 
     @Test

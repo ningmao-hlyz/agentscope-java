@@ -32,11 +32,17 @@ import io.agentscope.harness.agent.filesystem.remote.store.StoreItem;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 
 /**
@@ -48,6 +54,12 @@ import java.util.stream.Collectors;
  * {keyPrefix}{namespace[0]}/{namespace[1]}/.../{key}.json       — item data
  * {keyPrefix}{namespace[0]}/{namespace[1]}/.../{key}.version    — version counter
  * </pre>
+ *
+ * <p>A namespace here is a prefix of the object name, not a closed container: the same {@code '/'}
+ * separates namespace segments and key paths, so listing {@code ["a"]} also sees objects written
+ * under {@code ["a","b"]}, and {@code get(["a"], "b/k")} resolves the same object as
+ * {@code get(["a","b"], "k")}. Harness routes are leaf namespaces, so files do not alias in
+ * practice.
  *
  * <p>Usage:
  *
@@ -70,6 +82,21 @@ public class CosBaseStore implements BaseStore {
     private static final String DEFAULT_KEY_PREFIX = "agentscope/store/";
     private static final String JSON_SUFFIX = ".json";
     private static final String VERSION_SUFFIX = ".version";
+
+    /**
+     * Upper bound on concurrent {@code GetObject} calls issued by {@link #getMany}; see the same
+     * constant in {@code OssBaseStore} for the reasoning.
+     */
+    private static final int READ_CONCURRENCY = 16;
+
+    private static final ExecutorService READ_POOL =
+            Executors.newFixedThreadPool(
+                    READ_CONCURRENCY,
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "cos-store-read");
+                        thread.setDaemon(true);
+                        return thread;
+                    });
 
     private final COSClient cosClient;
     private final String bucketName;
@@ -103,6 +130,50 @@ public class CosBaseStore implements BaseStore {
             return new StoreItem(key, value, version);
         } catch (Exception e) {
             throw new RuntimeException("Failed to get item: " + key, e);
+        }
+    }
+
+    /**
+     * Fetches the items concurrently, up to {@link #READ_CONCURRENCY} requests in flight, so a
+     * directory listing does not become a serial chain of {@code GetObject} round trips.
+     */
+    @Override
+    public List<StoreItem> getMany(List<String> namespace, List<String> keys) {
+        if (keys == null || keys.isEmpty()) {
+            return List.of();
+        }
+        if (keys.size() == 1) {
+            StoreItem item = get(namespace, keys.get(0));
+            return item == null ? List.of() : List.of(item);
+        }
+        List<StoreItem> result = new ArrayList<>(keys.size());
+        Deque<Future<StoreItem>> inFlight = new ArrayDeque<>(READ_CONCURRENCY);
+        try {
+            for (String key : keys) {
+                inFlight.add(READ_POOL.submit(() -> get(namespace, key)));
+                if (inFlight.size() == READ_CONCURRENCY) {
+                    collect(result, inFlight.poll());
+                }
+            }
+            while (!inFlight.isEmpty()) {
+                collect(result, inFlight.poll());
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            inFlight.forEach(future -> future.cancel(true));
+            throw new RuntimeException("Interrupted while fetching items", e);
+        } catch (ExecutionException e) {
+            inFlight.forEach(future -> future.cancel(true));
+            throw new RuntimeException("Failed to fetch items", e.getCause());
+        }
+        return result;
+    }
+
+    private static void collect(List<StoreItem> target, Future<StoreItem> future)
+            throws InterruptedException, ExecutionException {
+        StoreItem item = future.get();
+        if (item != null) {
+            target.add(item);
         }
     }
 
@@ -187,6 +258,53 @@ public class CosBaseStore implements BaseStore {
             return items;
         } catch (Exception e) {
             throw new RuntimeException("Failed to search namespace", e);
+        }
+    }
+
+    @Override
+    public boolean normalizesKeys() {
+        return true;
+    }
+
+    @Override
+    public List<String> listKeys(List<String> namespace, String prefix, int limit, int offset) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        String nsPrefix = namespacePrefix(namespace);
+        String objectPrefix = nsPrefix + stripLeadingSlashes(prefix == null ? "" : prefix);
+        int skip = Math.max(offset, 0);
+        List<String> keys = new ArrayList<>();
+        String marker = null;
+        try {
+            do {
+                ListObjectsRequest request = new ListObjectsRequest();
+                request.setBucketName(bucketName);
+                request.setPrefix(objectPrefix);
+                request.setMaxKeys(1000);
+                if (marker != null) {
+                    request.setMarker(marker);
+                }
+                ObjectListing result = cosClient.listObjects(request);
+                for (COSObjectSummary summary : result.getObjectSummaries()) {
+                    String k = summary.getKey();
+                    if (!k.endsWith(JSON_SUFFIX)) {
+                        continue;
+                    }
+                    if (skip > 0) {
+                        skip--;
+                        continue;
+                    }
+                    keys.add(k.substring(nsPrefix.length(), k.length() - JSON_SUFFIX.length()));
+                    if (keys.size() >= limit) {
+                        return keys;
+                    }
+                }
+                marker = result.isTruncated() ? result.getNextMarker() : null;
+            } while (marker != null);
+            return keys;
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to list keys under " + objectPrefix, e);
         }
     }
 
