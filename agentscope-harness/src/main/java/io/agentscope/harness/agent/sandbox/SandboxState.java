@@ -42,6 +42,13 @@ public abstract class SandboxState {
     private WorkspaceSpec workspaceSpec;
 
     private SandboxSnapshot snapshot;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private WorkspaceDurability durability;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean snapshotOnly;
+
     private String workspaceProjectionHash;
 
     /**
@@ -76,6 +83,23 @@ public abstract class SandboxState {
 
     public void setSnapshot(SandboxSnapshot snapshot) {
         this.snapshot = snapshot;
+    }
+
+    public WorkspaceDurability getDurability() {
+        return durability;
+    }
+
+    public void setDurability(WorkspaceDurability durability) {
+        this.durability = durability;
+    }
+
+    /** Whether this record may supply an archive but must never reattach its retiring instance. */
+    public Boolean getSnapshotOnly() {
+        return snapshotOnly;
+    }
+
+    public void setSnapshotOnly(Boolean snapshotOnly) {
+        this.snapshotOnly = snapshotOnly;
     }
 
     public String getWorkspaceProjectionHash() {

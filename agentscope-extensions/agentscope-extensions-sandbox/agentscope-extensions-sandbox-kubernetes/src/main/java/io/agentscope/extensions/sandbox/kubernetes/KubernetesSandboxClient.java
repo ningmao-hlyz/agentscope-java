@@ -26,6 +26,7 @@ import io.agentscope.harness.agent.sandbox.Sandbox;
 import io.agentscope.harness.agent.sandbox.SandboxErrorCode;
 import io.agentscope.harness.agent.sandbox.SandboxException;
 import io.agentscope.harness.agent.sandbox.SandboxState;
+import io.agentscope.harness.agent.sandbox.WorkspaceDurability;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.agentscope.harness.agent.sandbox.json.HarnessSandboxJacksonModule;
 import io.agentscope.harness.agent.sandbox.snapshot.RemoteSandboxSnapshot;
@@ -81,6 +82,15 @@ public class KubernetesSandboxClient
     }
 
     @Override
+    public WorkspaceDurability durability(
+            WorkspaceSpec workspace,
+            SandboxSnapshotSpec snapshot,
+            KubernetesSandboxClientOptions options) {
+        // PVC lifetime is controlled by the cluster template and the claim.
+        return WorkspaceDurability.forSnapshot(snapshot);
+    }
+
+    @Override
     public Sandbox create(
             WorkspaceSpec workspaceSpec,
             SandboxSnapshotSpec snapshotSpec,
@@ -128,17 +138,19 @@ public class KubernetesSandboxClient
                                             merged.getSandboxReadyTimeoutSeconds())
                                     .shutdownAfterSeconds(merged.getShutdownAfterSeconds())
                                     .build());
+            state.setClaimUid(sdkSandbox.claimUid());
             state.setSandboxName(sdkSandbox.sandboxId());
-            String podIp = sdkSandbox.getPodIp();
-            if (podIp != null) {
-                state.setPodIP(podIp);
+            try {
+                state.setPodIP(sdkSandbox.getPodIp());
+            } catch (Exception e) {
+                log.debug("[sandbox-k8s] Could not resolve pod IP: {}", e.getMessage());
             }
             try {
                 state.setPodName(sdkSandbox.getPodName());
             } catch (Exception e) {
                 log.debug("[sandbox-k8s] Could not resolve pod name: {}", e.getMessage());
             }
-            return new KubernetesSandbox(state, sdkSandbox);
+            return new KubernetesSandbox(state, sdkSandbox, true);
         } catch (Exception e) {
             throw new SandboxException.SandboxRuntimeException(
                     SandboxErrorCode.WORKSPACE_START_ERROR,
@@ -157,8 +169,15 @@ public class KubernetesSandboxClient
         try {
             SandboxClient sdkClient = buildSdkClient(merged);
             io.agentscope.extensions.sandbox.kubernetes.client.Sandbox sdkSandbox =
-                    sdkClient.getSandbox(k8s.getClaimName(), k8s.getNamespace());
+                    sdkClient.getSandbox(
+                            k8s.getClaimName(), k8s.getNamespace(), 30, k8s.getClaimUid());
+            k8s.setClaimUid(sdkSandbox.claimUid());
             return new KubernetesSandbox(k8s, sdkSandbox);
+        } catch (
+                io.agentscope.extensions.sandbox.kubernetes.client.exceptions
+                                .SandboxNotFoundException
+                        e) {
+            throw new SandboxException.SandboxNotFoundException(e.getMessage(), e);
         } catch (Exception e) {
             throw new SandboxException.SandboxRuntimeException(
                     SandboxErrorCode.WORKSPACE_START_ERROR,

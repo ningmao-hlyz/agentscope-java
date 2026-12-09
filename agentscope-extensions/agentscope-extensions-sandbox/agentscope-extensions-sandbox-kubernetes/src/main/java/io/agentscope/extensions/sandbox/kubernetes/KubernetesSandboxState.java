@@ -22,6 +22,7 @@ public class KubernetesSandboxState extends SandboxState {
 
     private String namespace;
     private String claimName;
+    private String claimUid;
     private String sandboxName;
     private String warmPoolName;
     private String podName;
@@ -50,6 +51,14 @@ public class KubernetesSandboxState extends SandboxState {
 
     public void setClaimName(String claimName) {
         this.claimName = claimName;
+    }
+
+    public String getClaimUid() {
+        return claimUid;
+    }
+
+    public void setClaimUid(String claimUid) {
+        this.claimUid = claimUid;
     }
 
     public String getSandboxName() {

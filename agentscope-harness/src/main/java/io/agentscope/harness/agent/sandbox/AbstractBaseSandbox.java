@@ -22,6 +22,7 @@ import java.io.InputStream;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -66,6 +67,7 @@ public abstract class AbstractBaseSandbox implements Sandbox {
     private final WorkspaceSpecApplier workspaceSpecApplier;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean startFailed = new AtomicBoolean(false);
+    private final Set<String> startAllocations = new LinkedHashSet<>();
     private boolean workspaceProbeFailed;
 
     protected AbstractBaseSandbox(SandboxState state) {
@@ -98,6 +100,10 @@ public abstract class AbstractBaseSandbox implements Sandbox {
      */
     @Override
     public void start() throws Exception {
+        if (startFailed.get()) {
+            cleanupAfterStartFailure();
+        }
+        resetStartAllocations();
         startFailed.set(false);
         try {
             doPrepareSandbox();
@@ -168,7 +174,7 @@ public abstract class AbstractBaseSandbox implements Sandbox {
             state.setWorkspaceRootReady(true);
             running.set(true);
         } catch (Exception e) {
-            if (workspaceProbeFailed && !isSandboxAllocationCreatedDuringStart()) {
+            if (workspaceProbeFailed && !allocatedByThisStart()) {
                 // A failed read-only probe proves only that the backend is unreachable. The
                 // workspace may still exist, so restoring over it would destroy live data.
                 state.setWorkspaceRootReady(workspaceReadyBeforeStart);
@@ -316,7 +322,110 @@ public abstract class AbstractBaseSandbox implements Sandbox {
      * still describe live files and must not be invalidated.
      */
     protected boolean isSandboxAllocationCreatedDuringStart() {
-        return false;
+        return hasStartAllocation(currentResourceId());
+    }
+
+    /** Physical identity currently attached to this handle, or null when it is unknown. */
+    protected String currentResourceId() {
+        return null;
+    }
+
+    @Override
+    public final boolean allocatedByThisStart() {
+        return isSandboxAllocationCreatedDuringStart();
+    }
+
+    private synchronized void resetStartAllocations() {
+        startAllocations.clear();
+    }
+
+    /** Records a provider-confirmed creation before readiness checks or workspace changes. */
+    protected final synchronized void recordStartAllocation(String id) {
+        if (id != null && !id.isBlank()) {
+            startAllocations.add(id);
+        }
+    }
+
+    private synchronized boolean hasStartAllocation(String id) {
+        return startAllocations.contains(id);
+    }
+
+    protected final synchronized void forgetStartAllocation(String id) {
+        startAllocations.remove(id);
+    }
+
+    private synchronized boolean takeStartAllocation(String id) {
+        return startAllocations.remove(id);
+    }
+
+    private synchronized List<String> startAllocationIds() {
+        return List.copyOf(startAllocations);
+    }
+
+    protected final void reclaimStartAllocation(String id) throws Exception {
+        if (!takeStartAllocation(id)) {
+            return;
+        }
+        boolean attached = id.equals(currentResourceId());
+        try {
+            doReclaimStartAllocation(id);
+        } catch (Exception e) {
+            recordStartAllocation(id);
+            throw e;
+        }
+        if (attached) {
+            state.setWorkspaceRootReady(false);
+            state.setWorkspaceProjectionHash(null);
+        }
+    }
+
+    @Override
+    public final boolean shutdownStartAllocation() throws Exception {
+        String id = currentResourceId();
+        if (!takeStartAllocation(id)) {
+            return false;
+        }
+        try {
+            doShutdownStartAllocation(id);
+        } catch (Exception e) {
+            recordStartAllocation(id);
+            throw e;
+        }
+        if (id.equals(currentResourceId())) {
+            state.setWorkspaceRootReady(false);
+            state.setWorkspaceProjectionHash(null);
+        }
+        return true;
+    }
+
+    /** Deletes a confirmed allocation after a successful stop. */
+    protected void doShutdownStartAllocation(String id) throws Exception {
+        doReclaimStartAllocation(id);
+    }
+
+    /** Reclaims the exact confirmed allocation. Subclasses must use the supplied identity. */
+    protected void doReclaimStartAllocation(String id) throws Exception {
+        throw new UnsupportedOperationException(
+                "Sandbox backend must implement allocation cleanup");
+    }
+
+    @Override
+    public void cleanupAfterStartFailure() throws Exception {
+        Exception failure = null;
+        for (String id : startAllocationIds()) {
+            try {
+                reclaimStartAllocation(id);
+            } catch (Exception e) {
+                if (failure == null) {
+                    failure = e;
+                } else if (failure != e) {
+                    failure.addSuppressed(e);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
     }
 
     /**

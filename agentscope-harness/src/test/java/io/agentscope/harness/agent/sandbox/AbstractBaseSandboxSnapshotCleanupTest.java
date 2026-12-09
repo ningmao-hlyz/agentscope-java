@@ -25,11 +25,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
@@ -37,12 +40,101 @@ import static org.mockito.Mockito.withSettings;
 import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshot;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 
 class AbstractBaseSandboxSnapshotCleanupTest {
+
+    @Test
+    void failedStartReclaimsEveryConfirmedAllocationAndRetriesOnlyUnconfirmedDeletes()
+            throws Exception {
+        AbstractBaseSandbox sandbox = sandboxForProbe(null);
+        IOException startup = new IOException("replacement not ready");
+        IOException deletion = new IOException("delete outcome unknown");
+        doAnswer(
+                        ignored -> {
+                            sandbox.recordStartAllocation("first");
+                            sandbox.recordStartAllocation("replacement");
+                            throw startup;
+                        })
+                .when(sandbox)
+                .doPrepareSandbox();
+        doReturn("unrelated-live-instance").when(sandbox).currentResourceId();
+        doThrow(deletion).doNothing().when(sandbox).doReclaimStartAllocation("first");
+        doNothing().when(sandbox).doReclaimStartAllocation("replacement");
+
+        assertSame(startup, assertThrows(IOException.class, sandbox::start));
+        assertFalse(sandbox.allocatedByThisStart());
+        assertSame(deletion, assertThrows(IOException.class, sandbox::cleanupAfterStartFailure));
+        sandbox.cleanupAfterStartFailure();
+        sandbox.cleanupAfterStartFailure();
+
+        verify(sandbox, times(2)).doReclaimStartAllocation("first");
+        verify(sandbox).doReclaimStartAllocation("replacement");
+        verify(sandbox, never()).doReclaimStartAllocation("unrelated-live-instance");
+        assertTrue(sandbox.getState().isWorkspaceRootReady());
+    }
+
+    @Test
+    void normalReleaseDeletesOnlyTheCurrentConfirmedIdentity() throws Exception {
+        AbstractBaseSandbox sandbox = sandboxForProbe(null);
+        doAnswer(
+                        ignored -> {
+                            sandbox.recordStartAllocation("created");
+                            return null;
+                        })
+                .when(sandbox)
+                .doPrepareSandbox();
+        doReturn(new ExecResult(0, "", "", false)).when(sandbox).doExec(any(), any(), anyInt());
+        sandbox.start();
+        doReturn("different-live-instance").when(sandbox).currentResourceId();
+
+        assertFalse(sandbox.shutdownStartAllocation());
+        verify(sandbox, never()).doShutdownStartAllocation(any());
+        doReturn("created").when(sandbox).currentResourceId();
+        doNothing().when(sandbox).doReclaimStartAllocation("created");
+
+        assertTrue(sandbox.shutdownStartAllocation());
+        assertFalse(sandbox.shutdownStartAllocation());
+        verify(sandbox).doShutdownStartAllocation("created");
+        assertFalse(sandbox.getState().isWorkspaceRootReady());
+    }
+
+    @Test
+    void failedStartWithoutCreationReceiptNeverAsksBackendToDelete() throws Exception {
+        AbstractBaseSandbox sandbox = sandboxForProbe(null);
+        doReturn("preexisting").when(sandbox).currentResourceId();
+        doThrow(new IOException("create conflict")).when(sandbox).doPrepareSandbox();
+
+        assertThrows(IOException.class, sandbox::start);
+        sandbox.cleanupAfterStartFailure();
+
+        verify(sandbox, never()).doReclaimStartAllocation(any());
+    }
+
+    @Test
+    void rollbackAggregatesFailuresWithoutSkippingOtherConfirmedAllocations() throws Exception {
+        AbstractBaseSandbox sandbox = sandboxForProbe(null);
+        IOException first = new IOException("first delete failed");
+        IOException second = new IOException("second delete failed");
+        doAnswer(
+                        ignored -> {
+                            sandbox.recordStartAllocation("first");
+                            sandbox.recordStartAllocation("second");
+                            throw new IOException("start failed");
+                        })
+                .when(sandbox)
+                .doPrepareSandbox();
+        doThrow(first).when(sandbox).doReclaimStartAllocation("first");
+        doThrow(second).when(sandbox).doReclaimStartAllocation("second");
+
+        assertThrows(IOException.class, sandbox::start);
+        assertSame(first, assertThrows(IOException.class, sandbox::cleanupAfterStartFailure));
+        assertEquals(List.of(second), List.of(first.getSuppressed()));
+    }
 
     @Test
     void missingWorkspaceProbeTreatsExitOneAsMissing() throws Exception {

@@ -186,6 +186,10 @@ final class DaytonaHttp {
                 new Request.Builder().url(url).get().addHeader("Authorization", bearer()).build();
         try (Response res = http.newCall(req).execute()) {
             String text = res.body() != null ? res.body().string() : "";
+            if (res.code() == 404) {
+                throw new SandboxException.SandboxNotFoundException(
+                        "Daytona sandbox does not exist", null);
+            }
             if (!res.isSuccessful()) {
                 throw new SandboxException.SandboxRuntimeException(
                         SandboxErrorCode.WORKSPACE_START_ERROR,

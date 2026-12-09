@@ -29,6 +29,13 @@ public class AgentRunNasMountConfig {
     private String remotePath = "/";
     private boolean enableTLS = false;
 
+    boolean isConfigured() {
+        return serverAddr != null
+                && !serverAddr.isBlank()
+                && mountDir != null
+                && !mountDir.isBlank();
+    }
+
     /** Default constructor. */
     public AgentRunNasMountConfig() {}
 

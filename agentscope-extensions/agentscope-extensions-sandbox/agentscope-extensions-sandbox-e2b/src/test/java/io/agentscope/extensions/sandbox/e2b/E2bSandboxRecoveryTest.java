@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.agentscope.harness.agent.sandbox.SandboxErrorCode;
 import io.agentscope.harness.agent.sandbox.SandboxException;
+import io.agentscope.harness.agent.sandbox.WorkspaceDurability;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshot;
 import java.io.ByteArrayInputStream;
@@ -98,6 +99,36 @@ class E2bSandboxRecoveryTest {
         assertTrue(state.isWorkspaceRootReady());
         assertEquals("old-projection", state.getWorkspaceProjectionHash());
         assertEquals("/sandboxes/old-sandbox/connect", server.takeRequest().getPath());
+    }
+
+    @Test
+    void firstArchivedStartCanInitializeBeforeAnySnapshotExists() throws Exception {
+        server.enqueue(sandboxResponse("first-sandbox"));
+        server.enqueue(envdStartResponse());
+        E2bSandboxState state = stateWithNativeSnapshot("unused");
+        state.setSnapshot(new FakeSnapshot(new byte[0], false));
+        state.setDurability(WorkspaceDurability.ARCHIVED);
+
+        new E2bSandbox(state, startOptions()).start();
+
+        assertEquals("first-sandbox", state.getSandboxId());
+        assertTrue(state.isWorkspaceRootReady());
+        assertEquals(2, server.getRequestCount());
+    }
+
+    @Test
+    void managedArchivedRecoveryDoesNotFallBackWhenNativeSnapshotIsUnavailable() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(404));
+        server.enqueue(new MockResponse().setResponseCode(404));
+        E2bSandboxState state = stateForResumeWithNativeSnapshot("snap-123");
+        state.setDurability(WorkspaceDurability.ARCHIVED);
+
+        assertThrows(
+                SandboxException.SandboxRuntimeException.class,
+                () -> new E2bSandbox(state, startOptions()).start());
+
+        assertEquals("old-sandbox", state.getSandboxId());
+        assertEquals(2, server.getRequestCount());
     }
 
     @Test
@@ -393,7 +424,7 @@ class E2bSandboxRecoveryTest {
 
     /**
      * The negative path: a connected sandbox predates the snapshot, so the short-circuit must not
-     * fire — start has to rebuild from the snapshot and kill the sandbox it replaces.
+     * fire. Start rebuilds using the snapshot and leaves the existing sandbox alone.
      */
     @Test
     void startRebuildsConnectedSandboxWhenSnapshotIsNewer() throws Exception {
@@ -407,13 +438,15 @@ class E2bSandboxRecoveryTest {
 
         new E2bSandbox(state, startOptions()).start();
 
-        assertEquals(4, server.getRequestCount(), "start must rebuild and kill the old sandbox");
+        assertEquals(4, server.getRequestCount());
         assertEquals("/sandboxes/old-sandbox/connect", server.takeRequest().getPath());
         assertEquals("/process.Process/Start", server.takeRequest().getPath());
         RecordedRequest rebuild = server.takeRequest();
         assertEquals("/sandboxes", rebuild.getPath());
         assertTrue(rebuild.getBody().readUtf8().contains("snap-123"));
-        assertEquals("/sandboxes/old-sandbox", server.takeRequest().getPath());
+        RecordedRequest deletion = server.takeRequest();
+        assertEquals("DELETE", deletion.getMethod());
+        assertEquals("/sandboxes/old-sandbox", deletion.getPath());
         assertEquals("rebuilt-sandbox", state.getSandboxId());
         assertTrue(state.isWorkspaceRootReady());
     }

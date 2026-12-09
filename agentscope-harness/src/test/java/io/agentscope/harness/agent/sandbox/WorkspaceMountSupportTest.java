@@ -28,6 +28,24 @@ import org.junit.jupiter.api.Test;
 class WorkspaceMountSupportTest {
 
     @Test
+    void mountCoverageRequiresAnAbsoluteParentOrTheSamePath() {
+        assertTrue(WorkspaceMountSupport.isWorkspaceRootCoveredByMount("/mnt/nas/", "/mnt/nas"));
+        assertTrue(
+                WorkspaceMountSupport.isWorkspaceRootCoveredByMount(
+                        "\\mnt\\nas\\work", "/mnt//nas/"));
+        assertTrue(WorkspaceMountSupport.isWorkspaceRootCoveredByMount("/workspace", "/"));
+        assertFalse(
+                WorkspaceMountSupport.isWorkspaceRootCoveredByMount("/mnt/nas-other", "/mnt/nas"));
+        assertFalse(WorkspaceMountSupport.isWorkspaceRootCoveredByMount("/mnt", "/mnt/nas"));
+        assertFalse(
+                WorkspaceMountSupport.isWorkspaceRootCoveredByMount(
+                        "/mnt/nas/../work", "/mnt/nas"));
+        assertFalse(
+                WorkspaceMountSupport.isWorkspaceRootCoveredByMount("/mnt/work", "/mnt/other/.."));
+        assertFalse(WorkspaceMountSupport.isWorkspaceRootCoveredByMount("mnt/work", "/mnt"));
+    }
+
+    @Test
     void tarExcludeArgs_topLevelAndNested() {
         BindMountEntry top = new BindMountEntry();
         top.setHostPath("/host/a");

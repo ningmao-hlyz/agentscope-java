@@ -79,13 +79,34 @@ public class AgentRunSandbox extends AbstractBaseSandbox {
             return;
         }
         if (arState.isWorkspaceOnNas()) {
-            try {
-                mcp.exec("sync", null, 5);
-            } catch (Exception e) {
-                log.warn("[sandbox-agentrun] sync before stop failed: {}", e.getMessage());
+            AgentRunMcpChannel.ExecResult result = mcp.exec("sync", null, 5);
+            if (result.exitCode != 0) {
+                throw new SandboxException.ExecException(
+                        result.exitCode, result.stdout, result.stderr);
             }
         }
         super.stop();
+    }
+
+    @Override
+    protected String currentResourceId() {
+        return arState.getSandboxId();
+    }
+
+    @Override
+    protected void doReclaimStartAllocation(String id) throws Exception {
+        http.deleteSandbox(id);
+    }
+
+    @Override
+    protected void doShutdownStartAllocation(String id) throws Exception {
+        abandon();
+        doReclaimStartAllocation(id);
+    }
+
+    @Override
+    public void abandon() throws Exception {
+        mcp.close();
     }
 
     @Override
@@ -223,20 +244,23 @@ public class AgentRunSandbox extends AbstractBaseSandbox {
             // Already exists; assume it's reusable (READY/RUNNING). Poll once to be sure.
             http.waitUntilReady(id, 30);
             return;
-        } catch (SandboxException.SandboxRuntimeException e) {
-            // Most likely 404 — fall through to create
-            if (!isNotFound(e)) {
-                throw e;
+        } catch (SandboxException.SandboxNotFoundException missing) {
+            if (!arState.isSandboxOwned()) {
+                throw missing;
+            }
+            if (arState.isWorkspaceOnNas()
+                    && !AgentRunSandboxClient.isWorkspaceUnderMounts(getWorkspaceRoot(), options)) {
+                throw new SandboxException.SandboxConfigurationException(
+                        "A persistent workspace mount is required to recreate AgentRun sandbox "
+                                + id);
             }
             arState.setWorkspaceRootReady(false);
+            arState.setWorkspaceProjectionHash(null);
         }
         http.createSandbox(id);
+        recordStartAllocation(id);
+        arState.setSandboxOwned(true);
         http.waitUntilReady(id, START_WAIT_SECONDS);
-    }
-
-    private static boolean isNotFound(Exception e) {
-        String m = e.getMessage();
-        return m != null && (m.contains("HTTP 404") || m.contains("NotFound"));
     }
 
     private String relativeOrAbsoluteCwd() {

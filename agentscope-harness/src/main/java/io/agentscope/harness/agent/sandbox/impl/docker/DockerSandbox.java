@@ -36,6 +36,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -74,6 +75,7 @@ import org.slf4j.LoggerFactory;
  */
 public class DockerSandbox extends AbstractBaseSandbox implements SandboxFileTransfer {
 
+    private static final String ALLOCATION_LABEL = "io.agentscope.sandbox.allocation";
     private static final Logger log = LoggerFactory.getLogger(DockerSandbox.class);
 
     private static final int OUTPUT_TRUNCATE_BYTES = 512 * 1024; // 512 KB per stream
@@ -103,6 +105,21 @@ public class DockerSandbox extends AbstractBaseSandbox implements SandboxFileTra
         doEnsureContainerRunning();
     }
 
+    @Override
+    protected String currentResourceId() {
+        return dockerState.getContainerId();
+    }
+
+    @Override
+    protected void doReclaimStartAllocation(String id) throws Exception {
+        removeContainer(id);
+        if (id.equals(dockerState.getContainerId())) {
+            dockerState.setContainerId(null);
+            dockerState.setWorkspaceRootReady(false);
+            dockerState.setWorkspaceProjectionHash(null);
+        }
+    }
+
     /**
      * Stops and removes the Docker container if self-managed.
      *
@@ -121,6 +138,18 @@ public class DockerSandbox extends AbstractBaseSandbox implements SandboxFileTra
             return;
         }
         try {
+            doShutdownStartAllocation(containerId);
+        } catch (Exception e) {
+            log.warn(
+                    "[sandbox-docker] Failed to remove container {}: {}",
+                    containerId,
+                    e.getMessage());
+        }
+    }
+
+    @Override
+    protected void doShutdownStartAllocation(String containerId) throws Exception {
+        try {
             runDockerCliBlocking(
                     CONTAINER_STOP_TIMEOUT_SECONDS * 2,
                     "docker",
@@ -134,15 +163,8 @@ public class DockerSandbox extends AbstractBaseSandbox implements SandboxFileTra
                     containerId,
                     e.getMessage());
         }
-        try {
-            runDockerCliBlocking(30, "docker", "rm", "--force", containerId);
-            log.debug("[sandbox-docker] Container removed: {}", containerId);
-        } catch (Exception e) {
-            log.warn(
-                    "[sandbox-docker] Failed to remove container {}: {}",
-                    containerId,
-                    e.getMessage());
-        }
+        doReclaimStartAllocation(containerId);
+        log.debug("[sandbox-docker] Container removed: {}", containerId);
     }
 
     @Override
@@ -540,9 +562,14 @@ public class DockerSandbox extends AbstractBaseSandbox implements SandboxFileTra
                         CONTAINER_START_TIMEOUT_SECONDS, "docker", "start", containerId);
                 return;
             }
-            // Container not found — fall through to create a new one
+            if (!dockerState.isContainerOwned()) {
+                throw new SandboxException.SandboxRuntimeException(
+                        SandboxErrorCode.WORKSPACE_START_ERROR,
+                        "User-managed Docker container no longer exists: " + containerId);
+            }
             log.warn("[sandbox-docker] Container {} not found, creating a new one", containerId);
             dockerState.setWorkspaceRootReady(false);
+            dockerState.setWorkspaceProjectionHash(null);
         }
 
         createAndStartContainer();
@@ -552,69 +579,70 @@ public class DockerSandbox extends AbstractBaseSandbox implements SandboxFileTra
         String containerName = "agentscope-sandbox-" + dockerState.getSessionId();
         dockerState.setContainerName(containerName);
 
-        List<String> cmd = buildDockerRunCommand(containerName);
+        String allocationLabel = ALLOCATION_LABEL + "=" + UUID.randomUUID();
+        List<String> cmd = buildDockerRunCommand(containerName, allocationLabel);
 
         log.debug(
                 "[sandbox-docker] Creating container: image={}, name={}",
                 dockerState.getImage(),
                 containerName);
 
-        ProcessBuilder pb = new ProcessBuilder(cmd);
-        Process process = pb.start();
-
-        ExecutorService drainer =
-                Executors.newFixedThreadPool(
-                        2,
-                        r -> {
-                            Thread t =
-                                    new Thread(
-                                            r,
-                                            "sandbox-docker-create-" + dockerState.getSessionId());
-                            t.setDaemon(true);
-                            return t;
-                        });
-
-        Future<String> stdoutFuture =
-                drainer.submit(() -> readStream(process.getInputStream(), 64 * 1024));
-        Future<String> stderrFuture =
-                drainer.submit(() -> readStream(process.getErrorStream(), 64 * 1024));
-        drainer.shutdown();
-
-        boolean exited = process.waitFor(CONTAINER_START_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        if (!exited) {
-            process.destroyForcibly();
-            drainer.shutdownNow();
-            throw new SandboxException.SandboxRuntimeException(
-                    SandboxErrorCode.WORKSPACE_START_ERROR,
-                    "docker run timed out for image: " + dockerState.getImage());
+        try {
+            String id =
+                    runDockerCli(CONTAINER_START_TIMEOUT_SECONDS, cmd.toArray(String[]::new))
+                            .strip();
+            if (!id.matches("[0-9a-f]{64}")) {
+                throw new SandboxException.SandboxRuntimeException(
+                        SandboxErrorCode.WORKSPACE_START_ERROR,
+                        "Docker did not return a full container ID");
+            }
+            recordStartAllocation(id);
+            dockerState.setContainerId(id);
+            dockerState.setContainerOwned(true);
+        } catch (Exception startFailure) {
+            try {
+                // Docker can allocate a container before reporting a failed start.
+                findStartAllocation(allocationLabel);
+            } catch (Exception lookupFailure) {
+                if (lookupFailure != startFailure) {
+                    startFailure.addSuppressed(lookupFailure);
+                }
+            }
+            throw startFailure;
         }
 
-        int exitCode = process.exitValue();
-        String stdout = stdoutFuture.get().trim();
-        String stderr = stderrFuture.get().trim();
-
-        if (exitCode != 0) {
-            throw new SandboxException.SandboxRuntimeException(
-                    SandboxErrorCode.WORKSPACE_START_ERROR,
-                    "docker run failed (exit=" + exitCode + "): " + stderr);
-        }
-
-        // stdout is the new container ID
-        String newContainerId = stdout.isBlank() ? null : stdout;
-        if (newContainerId == null) {
-            throw new SandboxException.SandboxRuntimeException(
-                    SandboxErrorCode.WORKSPACE_START_ERROR,
-                    "docker run produced no container ID. stderr: " + stderr);
-        }
-
-        dockerState.setContainerId(newContainerId);
         log.info(
                 "[sandbox-docker] Container started: id={}, name={}",
-                newContainerId,
+                dockerState.getContainerId(),
                 containerName);
     }
 
-    private List<String> buildDockerRunCommand(String containerName) {
+    private void findStartAllocation(String allocationLabel) throws Exception {
+        String id =
+                runDockerCli(
+                                10,
+                                "docker",
+                                "container",
+                                "ls",
+                                "--all",
+                                "--quiet",
+                                "--no-trunc",
+                                "--filter",
+                                "label=" + allocationLabel)
+                        .strip();
+        if (id.isEmpty()) {
+            return;
+        }
+        if (!id.matches("[0-9a-f]{64}")) {
+            throw new SandboxException.SandboxRuntimeException(
+                    SandboxErrorCode.WORKSPACE_START_ERROR,
+                    "Docker returned an unexpected result for the start allocation");
+        }
+        recordStartAllocation(id);
+        dockerState.setContainerId(id);
+    }
+
+    private List<String> buildDockerRunCommand(String containerName, String allocationLabel) {
         List<String> cmd = new ArrayList<>();
         cmd.add("docker");
         cmd.add("run");
@@ -680,6 +708,8 @@ public class DockerSandbox extends AbstractBaseSandbox implements SandboxFileTra
             }
         }
 
+        cmd.add("--label");
+        cmd.add(allocationLabel);
         cmd.add(dockerState.getImage());
         // Keep the container alive with an idle shell loop. Install a SIGTERM trap and
         // background the sleep with `wait`, so PID 1 (sh) exits promptly on `docker stop`
@@ -694,43 +724,52 @@ public class DockerSandbox extends AbstractBaseSandbox implements SandboxFileTra
     }
 
     /**
-     * Inspects a container and returns whether it is running, stopped, or unknown.
+     * Inspects a container. Only an explicit absence permits replacement.
      */
-    private ContainerState inspectContainerState(String containerId) {
+    ContainerState inspectContainerState(String containerId) throws Exception {
+        String output;
         try {
-            ProcessBuilder pb =
-                    new ProcessBuilder(
-                            "docker", "inspect", "-f", "{{.State.Running}}", containerId);
-            Process process = pb.start();
-
-            Future<String> stdoutFuture;
-            ExecutorService drainer =
-                    Executors.newSingleThreadExecutor(
-                            r -> {
-                                Thread t = new Thread(r, "sandbox-docker-inspect");
-                                t.setDaemon(true);
-                                return t;
-                            });
-            stdoutFuture = drainer.submit(() -> readStream(process.getInputStream(), 1024));
-            drainer.shutdown();
-
-            boolean exited = process.waitFor(10, TimeUnit.SECONDS);
-            if (!exited) {
-                process.destroyForcibly();
-                return ContainerState.UNKNOWN;
+            output =
+                    runDockerCli(
+                            10,
+                            "docker",
+                            "container",
+                            "inspect",
+                            "-f",
+                            "{{.State.Running}}",
+                            "--",
+                            containerId);
+        } catch (SandboxException.SandboxRuntimeException e) {
+            if (isContainerMissing(e, containerId)) {
+                return ContainerState.MISSING;
             }
-            if (process.exitValue() != 0) {
-                return ContainerState.UNKNOWN;
-            }
-            String output = stdoutFuture.get().trim();
-            return "true".equals(output) ? ContainerState.RUNNING : ContainerState.STOPPED;
-        } catch (Exception e) {
-            log.debug(
-                    "[sandbox-docker] Failed to inspect container {}: {}",
-                    containerId,
-                    e.getMessage());
-            return ContainerState.UNKNOWN;
+            throw e;
         }
+        return switch (output.trim()) {
+            case "true" -> ContainerState.RUNNING;
+            case "false" -> ContainerState.STOPPED;
+            default ->
+                    throw new SandboxException.SandboxRuntimeException(
+                            SandboxErrorCode.WORKSPACE_START_ERROR,
+                            "Unexpected docker inspect output for container " + containerId);
+        };
+    }
+
+    void removeContainer(String id) throws Exception {
+        try {
+            runDockerCliBlocking(30, "docker", "rm", "--force", "--", id);
+        } catch (SandboxException.SandboxRuntimeException e) {
+            if (!isContainerMissing(e, id)) {
+                throw e;
+            }
+        }
+    }
+
+    private static boolean isContainerMissing(Exception e, String id) {
+        String stderr = e.getMessage();
+        return stderr.lines()
+                .map(String::stripTrailing)
+                .anyMatch(line -> line.endsWith("No such container: " + id));
     }
 
     /**
@@ -743,6 +782,10 @@ public class DockerSandbox extends AbstractBaseSandbox implements SandboxFileTra
     // Visible for testing so unit tests can intercept the docker CLI round trip
     // (upload/download temp-file plumbing) without a live Docker daemon.
     void runDockerCliBlocking(int timeoutSeconds, String... command) throws Exception {
+        runDockerCli(timeoutSeconds, command);
+    }
+
+    String runDockerCli(int timeoutSeconds, String... command) throws Exception {
         ProcessBuilder pb = new ProcessBuilder(command);
         Process process = pb.start();
 
@@ -756,23 +799,29 @@ public class DockerSandbox extends AbstractBaseSandbox implements SandboxFileTra
                         });
         Future<String> stderrFuture =
                 drainer.submit(() -> readStream(process.getErrorStream(), 64 * 1024));
-        drainer.submit(() -> readStream(process.getInputStream(), 64 * 1024));
+        Future<String> stdoutFuture =
+                drainer.submit(() -> readStream(process.getInputStream(), 64 * 1024));
         drainer.shutdown();
 
-        boolean exited = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
-        if (!exited) {
-            process.destroyForcibly();
+        try {
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                throw new SandboxException.SandboxRuntimeException(
+                        SandboxErrorCode.WORKSPACE_START_ERROR,
+                        "docker command timed out: " + command[0] + " " + command[1]);
+            }
+            int exitCode = process.exitValue();
+            if (exitCode != 0) {
+                String stderr = stderrFuture.get();
+                throw new SandboxException.SandboxRuntimeException(
+                        SandboxErrorCode.WORKSPACE_START_ERROR,
+                        "docker command failed (exit=" + exitCode + "): " + stderr);
+            }
+            return stdoutFuture.get();
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
             drainer.shutdownNow();
-            throw new SandboxException.SandboxRuntimeException(
-                    SandboxErrorCode.WORKSPACE_START_ERROR,
-                    "docker command timed out: " + command[0] + " " + command[1]);
-        }
-        int exitCode = process.exitValue();
-        if (exitCode != 0) {
-            String stderr = stderrFuture.get();
-            throw new SandboxException.SandboxRuntimeException(
-                    SandboxErrorCode.WORKSPACE_START_ERROR,
-                    "docker command failed (exit=" + exitCode + "): " + stderr);
         }
     }
 
@@ -799,9 +848,9 @@ public class DockerSandbox extends AbstractBaseSandbox implements SandboxFileTra
     }
 
     /** Container state as determined by {@code docker inspect}. */
-    private enum ContainerState {
+    enum ContainerState {
         RUNNING,
         STOPPED,
-        UNKNOWN
+        MISSING
     }
 }

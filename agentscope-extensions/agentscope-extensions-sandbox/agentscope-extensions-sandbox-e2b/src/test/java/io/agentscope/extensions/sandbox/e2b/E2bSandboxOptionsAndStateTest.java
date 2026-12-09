@@ -18,6 +18,7 @@ package io.agentscope.extensions.sandbox.e2b;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -35,17 +36,46 @@ import io.agentscope.harness.agent.sandbox.SandboxManager;
 import io.agentscope.harness.agent.sandbox.SessionSandboxStateStore;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.agentscope.harness.agent.sandbox.layout.FileEntry;
+import io.agentscope.harness.agent.sandbox.snapshot.LocalSnapshotSpec;
 import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshot;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 
 class E2bSandboxOptionsAndStateTest {
+
+    @Test
+    void recoveryCheckpointPreservesArchiveHistoryWithoutReusingSandboxId(@TempDir Path tempDir)
+            throws Exception {
+        E2bSandboxClient client = new E2bSandboxClient();
+        var snapshotSpec = new LocalSnapshotSpec(tempDir);
+        var previous =
+                (E2bSandboxState) client.create(new WorkspaceSpec(), snapshotSpec, null).getState();
+        previous.setSnapshotIds(List.of("previous-template"));
+        previous.setSandboxId("retiring-sandbox");
+        previous.setSnapshotOnly(true);
+        var store = mock(SessionSandboxStateStore.class);
+        when(store.getAgentId()).thenReturn("agent");
+        when(store.load(any())).thenReturn(Optional.of(client.serializeState(previous)));
+        var context = SandboxContext.builder().snapshotSpec(snapshotSpec).build();
+        var runtime = RuntimeContext.builder().sessionId("session").build();
+
+        var result = new SandboxManager(client, store, "agent").acquire(context, runtime);
+        var state = (E2bSandboxState) result.getSandbox().getState();
+
+        assertNull(state.getSandboxId());
+        assertNull(state.getSnapshotOnly());
+        assertEquals(previous.getSnapshot().getId(), state.getSnapshot().getId());
+        assertEquals(List.of("previous-template"), state.getSnapshotIds());
+        state.getSnapshotIds().add("new-template");
+        assertEquals(List.of("previous-template"), previous.getSnapshotIds());
+    }
 
     @Test
     void executionRootAloneAlignsDefaultManifest() {

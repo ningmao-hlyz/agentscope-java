@@ -65,6 +65,8 @@ The sandbox snapshots its workspace at each `call()` end and restores at the nex
 - Container gone → reboot from snapshot, restore workspace
 - No snapshot → full init from `WorkspaceSpec` (cold start)
 
+Automatic `DELETE` requires a confirmed allocation and a successful workspace stop. Archived workspaces also require a readable snapshot. With an isolation key, Harness saves the live identity before deletion and marks the record for cold recovery after deletion succeeds. A failed save, flush, or delete leaves the live instance available for retry. Resumed instances without allocation evidence remain available for explicit cleanup or provider expiry. Acquire retries from the saved checkpoint when the provider confirms the instance is gone. State-store and provider errors leave the checkpoint available for a later retry.
+
 Where snapshots land is decided by `snapshotSpec`:
 
 | Option | When |

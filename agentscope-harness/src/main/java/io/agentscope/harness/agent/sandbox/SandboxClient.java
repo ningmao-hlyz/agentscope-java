@@ -34,9 +34,29 @@ public interface SandboxClient<O extends SandboxClientOptions> {
     /**
      * Resumes a sandbox from previously serialized {@link SandboxState}.
      */
+    /**
+     * Resumes the persisted sandbox. Throw {@link SandboxException.SandboxNotFoundException}
+     * only when absence is confirmed and the manager can create a replacement.
+     */
     Sandbox resume(SandboxState state);
 
+    /**
+     * Transfers provider-specific archive bookkeeping from a recovery checkpoint.
+     * Implementations leave the replacement's resource identity unchanged.
+     */
+    default void carryOverRecoveryMetadata(SandboxState checkpoint, SandboxState replacement) {}
+
     void delete(Sandbox sandbox);
+
+    /**
+     * Describes the workspace durability a new sandbox can provide for this configuration.
+     * This is a capability declaration, independent of whether the current archive is readable
+     * or the backing resource is owned by this caller.
+     */
+    default WorkspaceDurability durability(
+            WorkspaceSpec workspace, SandboxSnapshotSpec snapshot, O options) {
+        return WorkspaceDurability.forSnapshot(snapshot);
+    }
 
     /** Whether this backend supports retaining SDK-managed sandboxes between calls. */
     default boolean supportsRetention() {

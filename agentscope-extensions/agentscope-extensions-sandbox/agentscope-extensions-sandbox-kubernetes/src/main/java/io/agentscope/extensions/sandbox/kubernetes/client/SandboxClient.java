@@ -98,16 +98,19 @@ public class SandboxClient implements AutoCloseable {
         String namespace = options.namespace();
         long readyTimeout = options.sandboxReadyTimeoutSeconds();
 
+        String claimUid = null;
         try {
-            k8sHelper.createSandboxClaim(
-                    claimName,
-                    options.warmPool(),
-                    namespace,
-                    options.labels().isEmpty() ? null : options.labels(),
-                    options.shutdownAfterSeconds(),
-                    options.podLabels().isEmpty() ? null : options.podLabels(),
-                    options.podAnnotations().isEmpty() ? null : options.podAnnotations(),
-                    options.env());
+            var created =
+                    k8sHelper.createSandboxClaim(
+                            claimName,
+                            options.warmPool(),
+                            namespace,
+                            options.labels().isEmpty() ? null : options.labels(),
+                            options.shutdownAfterSeconds(),
+                            options.podLabels().isEmpty() ? null : options.podLabels(),
+                            options.podAnnotations().isEmpty() ? null : options.podAnnotations(),
+                            options.env());
+            claimUid = created.getMetadata().getUid();
 
             long startNs = System.nanoTime();
             String sandboxId = k8sHelper.resolveSandboxName(claimName, namespace, readyTimeout);
@@ -133,18 +136,17 @@ public class SandboxClient implements AutoCloseable {
                             k8sHelper,
                             requestTimeout,
                             perAttemptTimeout);
+            sandbox.setCreatedClaimUid(claimUid);
             sandbox.getConnector().connect();
             activeSandboxes.put(key(namespace, claimName), sandbox);
             return sandbox;
         } catch (Exception e) {
-            try {
-                k8sHelper.deleteSandboxClaim(claimName, namespace);
-            } catch (Exception cleanup) {
-                log.debug(
-                        "[sandbox-client] Failed to clean orphaned claim {}/{}: {}",
-                        namespace,
-                        claimName,
-                        cleanup.getMessage());
+            if (claimUid != null) {
+                try {
+                    k8sHelper.deleteCreatedSandboxClaim(claimName, namespace, claimUid);
+                } catch (Exception cleanup) {
+                    e.addSuppressed(cleanup);
+                }
             }
             if (e instanceof SandboxException se) {
                 throw se;
@@ -194,40 +196,53 @@ public class SandboxClient implements AutoCloseable {
      * @return sandbox handle
      */
     public Sandbox getSandbox(String claimName, String namespace, long resolveTimeoutSeconds) {
+        return getSandbox(claimName, namespace, resolveTimeoutSeconds, null);
+    }
+
+    /** Resolves a claim, optionally requiring the persisted UID. */
+    public Sandbox getSandbox(
+            String claimName, String namespace, long resolveTimeoutSeconds, String expectedUid) {
         String ns = namespace != null ? namespace : "default";
         String key = key(ns, claimName);
         Sandbox existing = activeSandboxes.get(key);
+        var claim = k8sHelper.getSandboxClaim(claimName, ns);
+        if (claim == null) {
+            throw new SandboxNotFoundException("SandboxClaim not found: " + ns + "/" + claimName);
+        }
+        String uid = claim.getMetadata().getUid();
+        verifyClaimUid(claimName, expectedUid, uid);
+        if (claim.getMetadata().getDeletionTimestamp() != null) {
+            k8sHelper.waitForClaimDeletion(claimName, ns, uid, resolveTimeoutSeconds);
+            throw new SandboxNotFoundException("SandboxClaim was deleted: " + ns + "/" + claimName);
+        }
 
         String sandboxId;
         try {
             sandboxId = k8sHelper.resolveSandboxName(claimName, ns, resolveTimeoutSeconds);
             SandboxResource sandboxObject = k8sHelper.getSandbox(sandboxId, ns);
             if (sandboxObject == null) {
-                throw new SandboxNotFoundException(
-                        "Underlying Sandbox '" + sandboxId + "' not found.");
+                throw new SandboxException(
+                        "Underlying Sandbox '" + sandboxId + "' not found for an existing claim.");
             }
         } catch (Exception e) {
             if (existing != null) {
-                existing.terminate();
+                existing.closeConnection();
             }
             activeSandboxes.remove(key);
-            if (e instanceof SandboxNotFoundException snf) {
-                throw snf;
+            if (e instanceof SandboxException failure) {
+                throw failure;
             }
-            throw new SandboxNotFoundException(
-                    "Sandbox claim '"
-                            + claimName
-                            + "' not found or resolution failed in namespace '"
-                            + ns
-                            + "': "
-                            + e.getMessage(),
-                    e);
+            throw new SandboxException(
+                    "Failed to resolve sandbox claim " + ns + "/" + claimName, e);
         }
 
-        if (existing != null && existing.isActive()) {
+        if (existing != null
+                && existing.isActive()
+                && java.util.Objects.equals(uid, existing.claimUid())) {
             return existing;
         }
         if (existing != null) {
+            existing.closeConnection();
             activeSandboxes.remove(key);
         }
 
@@ -241,12 +256,34 @@ public class SandboxClient implements AutoCloseable {
                             k8sHelper,
                             requestTimeout,
                             perAttemptTimeout);
-            handle.getConnector().connect();
+            handle.setClaimUid(uid);
+            try {
+                handle.getConnector().connect();
+                var current = k8sHelper.getSandboxClaim(claimName, ns);
+                verifyClaimUid(
+                        claimName, uid, current == null ? null : current.getMetadata().getUid());
+                if (current.getMetadata().getDeletionTimestamp() != null) {
+                    throw claimTerminating(claimName);
+                }
+            } catch (Exception e) {
+                handle.closeConnection();
+                throw e;
+            }
             activeSandboxes.put(key, handle);
             return handle;
         } catch (Exception e) {
             throw new SandboxException("Failed to attach to sandbox: " + e.getMessage(), e);
         }
+    }
+
+    private static void verifyClaimUid(String name, String expected, String actual) {
+        if (actual == null || (expected != null && !expected.equals(actual))) {
+            throw new SandboxException("SandboxClaim identity changed: " + name);
+        }
+    }
+
+    private static SandboxException claimTerminating(String name) {
+        return new SandboxException("SandboxClaim is terminating; retry acquisition: " + name);
     }
 
     /**

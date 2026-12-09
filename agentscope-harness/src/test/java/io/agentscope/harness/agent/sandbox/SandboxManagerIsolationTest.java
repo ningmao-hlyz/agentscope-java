@@ -221,7 +221,8 @@ class SandboxManagerIsolationTest {
     private SandboxAcquireResult acquireAfterFailedResume() throws Exception {
         when(stateStore.load(any())).thenReturn(Optional.of(STATE_JSON));
         when(client.deserializeState(STATE_JSON, snapshotSpec)).thenReturn(resumedState);
-        when(client.resume(resumedState)).thenThrow(new RuntimeException("claim gone"));
+        when(client.resume(resumedState))
+                .thenThrow(new SandboxException.SandboxNotFoundException("claim gone", null));
         when(client.create(any(), any(), any())).thenReturn(freshSandbox);
 
         RuntimeContext rtx = RuntimeContext.builder().sessionId("sess-1").build();

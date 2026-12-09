@@ -22,11 +22,14 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
@@ -53,11 +56,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Regression tests for {@link SandboxLifecycleMiddleware} lifecycle ordering: {@code
- * releaseForCall} must release before persisting session state, and {@code acquireForCall} must
+ * releaseForCall} must publish recovery state before any deletion, and {@code acquireForCall} must
  * clean up without stopping/persisting when sandbox startup fails.
  */
 class SandboxLifecycleMiddlewareReleaseOrderTest {
@@ -81,10 +87,14 @@ class SandboxLifecycleMiddlewareReleaseOrderTest {
                     }
 
                     @Override
-                    public void release(SandboxAcquireResult result) {
+                    public void release(
+                            SandboxAcquireResult result,
+                            SandboxContext config,
+                            RuntimeContext runtime) {
                         order.add("release");
                         try {
                             result.getSandbox().stop();
+                            persistState(result, config, runtime);
                         } catch (Exception e) {
                             throw new RuntimeException(e);
                         }
@@ -125,6 +135,95 @@ class SandboxLifecycleMiddlewareReleaseOrderTest {
         assertTrue(lease.closed, "release must close the call's own lease");
     }
 
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "deleted",
+                "write failed",
+                "delete failed",
+                "not deleted",
+                "final write failed"
+            })
+    void releaseKeepsLiveRecoveryRecordUntilDeletionIsConfirmed(String outcome) throws Exception {
+        SandboxState state = new SimpleState();
+        SandboxSnapshot snapshot = mock(SandboxSnapshot.class);
+        state.setSnapshot(snapshot);
+        Sandbox sandbox = mock(Sandbox.class);
+        when(sandbox.getState()).thenReturn(state);
+        when(sandbox.allocatedByThisStart()).thenReturn(true);
+        SandboxClient<SandboxClientOptions> client = mock(SandboxClient.class);
+        when(client.serializeState(state))
+                .thenAnswer(i -> Boolean.TRUE.equals(state.getSnapshotOnly()) ? "archive" : "live");
+        SessionSandboxStateStore store = mock(SessionSandboxStateStore.class);
+        when(store.getAgentId()).thenReturn("order-agent");
+        if (outcome.equals("deleted") || outcome.equals("final write failed")) {
+            when(sandbox.shutdownStartAllocation()).thenReturn(true);
+        } else if (outcome.equals("delete failed")) {
+            when(sandbox.shutdownStartAllocation()).thenThrow(new IOException("delete failed"));
+        }
+        var stored = new AtomicReference<String>();
+        when(store.load(any())).thenAnswer(i -> Optional.ofNullable(stored.get()));
+        doAnswer(
+                        i -> {
+                            if (outcome.equals("write failed")
+                                    || (outcome.equals("final write failed")
+                                            && "archive".equals(i.getArgument(1)))) {
+                                throw new IOException("write outcome unknown");
+                            }
+                            stored.set(i.getArgument(1));
+                            return null;
+                        })
+                .when(store)
+                .save(any(), any());
+        SandboxManager manager = new SandboxManager(client, store, "order-agent");
+        SandboxContext config = SandboxContext.builder().build();
+        RuntimeContext ctx = RuntimeContext.builder().sessionId("s1").build();
+
+        manager.release(SandboxAcquireResult.selfManaged(sandbox), config, ctx);
+
+        var order = inOrder(sandbox, store);
+        order.verify(sandbox).stop();
+        order.verify(store).save(any(), eq("live"));
+        if (outcome.equals("write failed")) {
+            order.verify(sandbox).abandon();
+            verify(sandbox, never()).shutdownStartAllocation();
+            verify(store, times(1)).save(any(), any());
+            assertNull(state.getSnapshotOnly());
+        } else if (outcome.equals("deleted")) {
+            order.verify(sandbox).shutdownStartAllocation();
+            order.verify(store).save(any(), eq("archive"));
+            assertTrue(state.getSnapshotOnly());
+            when(client.deserializeState("archive", null)).thenReturn(state);
+            when(client.create(any(), any(), any())).thenReturn(mock(Sandbox.class));
+            manager.acquire(config, ctx);
+            verify(client, never()).resume(any());
+            verify(client).create(any(), any(), any());
+        } else if (outcome.equals("final write failed")) {
+            order.verify(sandbox).shutdownStartAllocation();
+            order.verify(store).save(any(), eq("archive"));
+            assertEquals("live", stored.get());
+            SandboxState saved = new SimpleState();
+            saved.setSnapshot(snapshot);
+            when(client.deserializeState("live", null)).thenReturn(saved);
+            when(client.resume(saved))
+                    .thenThrow(new SandboxException.SandboxNotFoundException("sandbox gone", null));
+            when(client.create(any(), any(), any())).thenReturn(mock(Sandbox.class));
+
+            manager.acquire(config, ctx);
+
+            verify(client).resume(saved);
+            verify(client).create(any(), any(), any());
+        } else {
+            order.verify(sandbox).shutdownStartAllocation();
+            order.verify(sandbox).abandon();
+            verify(store, never()).save(any(), eq("archive"));
+            when(client.deserializeState("live", null)).thenReturn(state);
+            when(client.resume(state)).thenReturn(sandbox);
+            assertSame(sandbox, manager.acquire(config, ctx).getSandbox());
+            verify(client, never()).create(any(), any(), any());
+        }
+    }
+
     @Test
     void stopFailureStillPersistsStateRolledBackByStop() throws Exception {
         List<String> order = new ArrayList<>();
@@ -161,9 +260,9 @@ class SandboxLifecycleMiddlewareReleaseOrderTest {
         mw.releaseForCall(ctx);
 
         assertEquals(
-                List.of("stop", "shutdown", "persist"),
+                List.of("stop", "persist", "abandon"),
                 order,
-                "a failing stop must not skip shutdown or the state persist that follows release");
+                "a failing stop must preserve the instance and still persist the revised state");
         assertEquals(
                 List.of("[snap-old]"),
                 persisted,
@@ -172,7 +271,7 @@ class SandboxLifecycleMiddlewareReleaseOrderTest {
     }
 
     @Test
-    void failedStartDiscardsThenReleasesSelfManagedSandbox() throws Exception {
+    void failedStartDiscardsThenAbandonsSelfManagedSandbox() throws Exception {
         List<String> lifecycle = new ArrayList<>();
         IOException startFailure = new IOException("snapshot restore failed");
         FailingStartSandbox sandbox = new FailingStartSandbox(lifecycle, startFailure, null);
@@ -198,15 +297,15 @@ class SandboxLifecycleMiddlewareReleaseOrderTest {
 
         assertSame(startFailure, thrown.getCause());
         assertEquals(
-                List.of("start", "cleanup", "stop", "shutdown"),
+                List.of("start", "cleanup", "abandon"),
                 lifecycle,
-                "failed start must reclaim its allocation before applying the release policy");
+                "failed start must only run allocation-specific cleanup and abandon the handle");
         assertTrue(lease.closed, "failed start must still close the call's lease");
         assertNull(ctx.get(SandboxAcquireResult.class));
         verify(store, never()).save(any(), any());
 
         mw.releaseForCall(ctx);
-        assertEquals(List.of("start", "cleanup", "stop", "shutdown"), lifecycle);
+        assertEquals(List.of("start", "cleanup", "abandon"), lifecycle);
         verify(store, never()).save(any(), any());
     }
 
@@ -240,12 +339,12 @@ class SandboxLifecycleMiddlewareReleaseOrderTest {
     }
 
     @Test
-    void failedStartClosesLeaseAndPreservesStartupFailureWhenShutdownThrows() throws Exception {
+    void failedStartClosesLeaseAndSuppressesCleanupFailure() throws Exception {
         List<String> lifecycle = new ArrayList<>();
         IOException startFailure = new IOException("snapshot restore failed");
-        IOException shutdownFailure = new IOException("shutdown failed");
+        IOException cleanupFailure = new IOException("cleanup failed");
         FailingStartSandbox sandbox =
-                new FailingStartSandbox(lifecycle, startFailure, shutdownFailure);
+                new FailingStartSandbox(lifecycle, startFailure, cleanupFailure);
         RecordingLease lease = new RecordingLease();
 
         SandboxClient<SandboxClientOptions> client = mock(SandboxClient.class);
@@ -267,7 +366,8 @@ class SandboxLifecycleMiddlewareReleaseOrderTest {
                 assertThrows(RuntimeException.class, () -> mw.acquireForCall(ctx));
 
         assertSame(startFailure, thrown.getCause());
-        assertEquals(List.of("start", "cleanup", "stop", "shutdown"), lifecycle);
+        assertEquals(List.of(cleanupFailure), List.of(startFailure.getSuppressed()));
+        assertEquals(List.of("start", "cleanup", "abandon"), lifecycle);
         assertTrue(lease.closed);
     }
 
@@ -339,26 +439,28 @@ class SandboxLifecycleMiddlewareReleaseOrderTest {
                 assertThrows(RuntimeException.class, () -> mw.acquireForCall(ctx));
 
         assertInstanceOf(SandboxException.WorkspaceStartException.class, thrown.getCause());
-        verify(sandbox).stop();
+        verify(sandbox, never()).stop();
         verify(snapshot, never()).persist(any());
-        verify(sandbox).shutdown();
+        verify(sandbox, never()).shutdownStartAllocation();
+        verify(sandbox).abandon();
         verify(store, never()).save(any(), any());
         assertTrue(lease.closed);
     }
 
-    /** {@link Sandbox} that records lifecycle invocations and optionally fails on start/shutdown. */
+    /** {@link Sandbox} that records lifecycle invocations and optionally fails on start or cleanup. */
     private static final class FailingStartSandbox implements Sandbox {
 
         private final List<String> lifecycle;
         private final IOException startFailure;
-        private final IOException shutdownFailure;
+        private final IOException cleanupFailure;
         private boolean running;
+        private boolean allocated;
 
         FailingStartSandbox(
-                List<String> lifecycle, IOException startFailure, IOException shutdownFailure) {
+                List<String> lifecycle, IOException startFailure, IOException cleanupFailure) {
             this.lifecycle = lifecycle;
             this.startFailure = startFailure;
-            this.shutdownFailure = shutdownFailure;
+            this.cleanupFailure = cleanupFailure;
         }
 
         @Override
@@ -367,6 +469,7 @@ class SandboxLifecycleMiddlewareReleaseOrderTest {
             if (startFailure != null) {
                 throw startFailure;
             }
+            allocated = true;
             running = true;
         }
 
@@ -377,16 +480,26 @@ class SandboxLifecycleMiddlewareReleaseOrderTest {
         }
 
         @Override
-        public void cleanupAfterStartFailure() {
+        public void cleanupAfterStartFailure() throws IOException {
             lifecycle.add("cleanup");
+            if (cleanupFailure != null) {
+                throw cleanupFailure;
+            }
         }
 
         @Override
-        public void shutdown() throws IOException {
+        public boolean allocatedByThisStart() {
+            return allocated;
+        }
+
+        @Override
+        public void abandon() {
+            lifecycle.add("abandon");
+        }
+
+        @Override
+        public void shutdown() {
             lifecycle.add("shutdown");
-            if (shutdownFailure != null) {
-                throw shutdownFailure;
-            }
         }
 
         @Override
@@ -454,6 +567,16 @@ class SandboxLifecycleMiddlewareReleaseOrderTest {
         @Override
         public void shutdown() {
             order.add("shutdown");
+        }
+
+        @Override
+        public void abandon() {
+            order.add("abandon");
+        }
+
+        @Override
+        public boolean allocatedByThisStart() {
+            return true;
         }
 
         @Override

@@ -20,6 +20,8 @@ import io.agentscope.harness.agent.sandbox.Sandbox;
 import io.agentscope.harness.agent.sandbox.SandboxClient;
 import io.agentscope.harness.agent.sandbox.SandboxException;
 import io.agentscope.harness.agent.sandbox.SandboxState;
+import io.agentscope.harness.agent.sandbox.WorkspaceDurability;
+import io.agentscope.harness.agent.sandbox.WorkspaceMountSupport;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.agentscope.harness.agent.sandbox.json.HarnessSandboxJacksonModule;
 import io.agentscope.harness.agent.sandbox.snapshot.RemoteSandboxSnapshot;
@@ -61,6 +63,18 @@ public class AgentRunSandboxClient implements SandboxClient<AgentRunSandboxClien
                                 .findAndRegisterModules()
                                 .registerModule(new HarnessSandboxJacksonModule())
                                 .registerModule(new AgentRunHarnessSandboxJacksonModule());
+    }
+
+    @Override
+    public WorkspaceDurability durability(
+            WorkspaceSpec workspace,
+            SandboxSnapshotSpec snapshot,
+            AgentRunSandboxClientOptions options) {
+        AgentRunSandboxClientOptions merged = merge(options);
+        String root = resolveWorkspaceRoot(workspace, merged.getWorkspaceRoot());
+        return isWorkspaceUnderMounts(root, merged)
+                ? WorkspaceDurability.EXTERNAL_MOUNT
+                : WorkspaceDurability.forSnapshot(snapshot);
     }
 
     @Override
@@ -114,6 +128,14 @@ public class AgentRunSandboxClient implements SandboxClient<AgentRunSandboxClien
             ar.setWorkspaceProjectionHash(null);
             ar.setWorkspaceRoot(workspaceRoot);
             ar.setWorkspaceOnNas(isWorkspaceUnderMounts(workspaceRoot, merged));
+        }
+        if (ar.isWorkspaceOnNas()) {
+            ar.setDurability(WorkspaceDurability.EXTERNAL_MOUNT);
+        } else if (ar.getDurability() == WorkspaceDurability.EXTERNAL_MOUNT) {
+            ar.setDurability(
+                    ar.getSnapshot() != null && ar.getSnapshot().isPersistenceEnabled()
+                            ? WorkspaceDurability.ARCHIVED
+                            : WorkspaceDurability.INSTANCE_ONLY);
         }
         return build(ar, merged);
     }
@@ -170,20 +192,22 @@ public class AgentRunSandboxClient implements SandboxClient<AgentRunSandboxClien
         return new AgentRunSandbox(state, merged, http, mcp);
     }
 
-    private static boolean isWorkspaceUnderMounts(String root, AgentRunSandboxClientOptions opt) {
+    static boolean isWorkspaceUnderMounts(String root, AgentRunSandboxClientOptions opt) {
         if (root == null || root.isBlank()) {
             return false;
         }
         AgentRunNasMountConfig nas = opt.getNasConfig();
-        if (nas != null && nas.getMountDir() != null && root.startsWith(nas.getMountDir())) {
+        if (nas != null
+                && nas.isConfigured()
+                && WorkspaceMountSupport.isWorkspaceRootCoveredByMount(root, nas.getMountDir())) {
             return true;
         }
         if (opt.getOssMountConfigs() != null) {
             for (AgentRunOssMountConfig m : opt.getOssMountConfigs()) {
                 if (m != null
-                        && m.getMountDir() != null
                         && !m.isReadOnly()
-                        && root.startsWith(m.getMountDir())) {
+                        && WorkspaceMountSupport.isWorkspaceRootCoveredByMount(
+                                root, m.getMountDir())) {
                     return true;
                 }
             }

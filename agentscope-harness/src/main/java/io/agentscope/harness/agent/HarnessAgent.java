@@ -171,6 +171,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * HarnessAgent is the user-facing harness API that wraps a {@link ReActAgent} with workspace /
@@ -1215,21 +1216,30 @@ public class HarnessAgent implements Agent, AutoCloseable {
 
     private Mono<Msg> wrappedCall(
             RuntimeContext effective, Function<RuntimeContext, Mono<Msg>> inner) {
-        return Mono.using(
-                        () -> {
-                            RuntimeContext eff = prepareCapabilitySurface(effective);
-                            if (sandboxLifecycleMw != null) {
-                                sandboxLifecycleMw.acquireForCall(eff);
-                            }
-                            return eff;
-                        },
-                        inner,
-                        eff -> {
-                            if (sandboxLifecycleMw != null) {
-                                sandboxLifecycleMw.releaseForCall(eff);
-                            }
-                        })
-                .contextWrite(InboxMiddleware::retainSubagentTaskHints);
+        Mono<Msg> call =
+                Mono.using(
+                                () -> {
+                                    RuntimeContext eff = prepareCapabilitySurface(effective);
+                                    if (sandboxLifecycleMw != null) {
+                                        sandboxLifecycleMw.acquireForCall(eff);
+                                    }
+                                    return eff;
+                                },
+                                eff ->
+                                        sandboxLifecycleMw == null
+                                                ? inner.apply(eff)
+                                                : inner.apply(eff)
+                                                        .publishOn(Schedulers.boundedElastic()),
+                                eff -> {
+                                    if (sandboxLifecycleMw != null) {
+                                        sandboxLifecycleMw.releaseForCall(eff);
+                                    }
+                                })
+                        .contextWrite(InboxMiddleware::retainSubagentTaskHints);
+        return sandboxLifecycleMw == null
+                ? call
+                : call.subscribeOn(Schedulers.boundedElastic())
+                        .cancelOn(Schedulers.boundedElastic());
     }
 
     /**
@@ -1239,40 +1249,40 @@ public class HarnessAgent implements Agent, AutoCloseable {
     @Deprecated(since = "2.0.0", forRemoval = true)
     private Flux<Event> wrappedStream(
             RuntimeContext effective, Function<RuntimeContext, Flux<Event>> inner) {
-        return Flux.using(
-                        () -> {
-                            RuntimeContext eff = prepareCapabilitySurface(effective);
-                            if (sandboxLifecycleMw != null) {
-                                sandboxLifecycleMw.acquireForCall(eff);
-                            }
-                            return eff;
-                        },
-                        eff -> inner.apply(eff),
-                        eff -> {
-                            if (sandboxLifecycleMw != null) {
-                                sandboxLifecycleMw.releaseForCall(eff);
-                            }
-                        })
-                .contextWrite(InboxMiddleware::retainSubagentTaskHints);
+        return wrappedSandboxStream(effective, inner);
     }
 
     private Flux<AgentEvent> wrappedStreamEvents(
             RuntimeContext effective, Function<RuntimeContext, Flux<AgentEvent>> inner) {
-        return Flux.using(
-                        () -> {
-                            RuntimeContext eff = prepareCapabilitySurface(effective);
-                            if (sandboxLifecycleMw != null) {
-                                sandboxLifecycleMw.acquireForCall(eff);
-                            }
-                            return eff;
-                        },
-                        eff -> inner.apply(eff),
-                        eff -> {
-                            if (sandboxLifecycleMw != null) {
-                                sandboxLifecycleMw.releaseForCall(eff);
-                            }
-                        })
-                .contextWrite(InboxMiddleware::retainSubagentTaskHints);
+        return wrappedSandboxStream(effective, inner);
+    }
+
+    private <T> Flux<T> wrappedSandboxStream(
+            RuntimeContext effective, Function<RuntimeContext, Flux<T>> inner) {
+        Flux<T> stream =
+                Flux.using(
+                                () -> {
+                                    RuntimeContext eff = prepareCapabilitySurface(effective);
+                                    if (sandboxLifecycleMw != null) {
+                                        sandboxLifecycleMw.acquireForCall(eff);
+                                    }
+                                    return eff;
+                                },
+                                eff ->
+                                        sandboxLifecycleMw == null
+                                                ? inner.apply(eff)
+                                                : inner.apply(eff)
+                                                        .publishOn(Schedulers.boundedElastic(), 1),
+                                eff -> {
+                                    if (sandboxLifecycleMw != null) {
+                                        sandboxLifecycleMw.releaseForCall(eff);
+                                    }
+                                })
+                        .contextWrite(InboxMiddleware::retainSubagentTaskHints);
+        return sandboxLifecycleMw == null
+                ? stream
+                : stream.subscribeOn(Schedulers.boundedElastic())
+                        .cancelOn(Schedulers.boundedElastic());
     }
 
     /**

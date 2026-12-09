@@ -20,6 +20,7 @@ import io.agentscope.harness.agent.sandbox.Sandbox;
 import io.agentscope.harness.agent.sandbox.SandboxClient;
 import io.agentscope.harness.agent.sandbox.SandboxException;
 import io.agentscope.harness.agent.sandbox.SandboxState;
+import io.agentscope.harness.agent.sandbox.WorkspaceDurability;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.agentscope.harness.agent.sandbox.json.HarnessSandboxJacksonModule;
 import io.agentscope.harness.agent.sandbox.snapshot.RemoteSandboxSnapshot;
@@ -56,6 +57,14 @@ public class DockerSandboxClient implements SandboxClient<DockerSandboxClientOpt
      */
     public DockerSandboxClient(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public WorkspaceDurability durability(
+            WorkspaceSpec workspace,
+            SandboxSnapshotSpec snapshot,
+            DockerSandboxClientOptions options) {
+        return WorkspaceDurability.forSnapshot(snapshot);
     }
 
     @Override

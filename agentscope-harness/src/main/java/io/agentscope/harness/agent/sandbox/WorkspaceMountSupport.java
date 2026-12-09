@@ -110,6 +110,25 @@ public final class WorkspaceMountSupport {
         return args;
     }
 
+    /** Whether an absolute mount covers the whole workspace root. */
+    public static boolean isWorkspaceRootCoveredByMount(String workspaceRoot, String mountPath) {
+        if (workspaceRoot == null
+                || workspaceRoot.isBlank()
+                || mountPath == null
+                || mountPath.isBlank()) {
+            return false;
+        }
+        String root = normalizeVirtualPath(workspaceRoot);
+        String mount = normalizeVirtualPath(mountPath);
+        if (!root.startsWith("/")
+                || !mount.startsWith("/")
+                || List.of(root.split("/")).contains("..")
+                || List.of(mount.split("/")).contains("..")) {
+            return false;
+        }
+        return root.equals(mount) || isBeneath(mount, root);
+    }
+
     private static boolean isBeneath(String root, String mount) {
         if (root.equals("/")) {
             return mount.length() > 1;

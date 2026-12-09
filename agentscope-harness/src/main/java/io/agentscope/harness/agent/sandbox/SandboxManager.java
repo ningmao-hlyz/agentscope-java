@@ -19,6 +19,7 @@ import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshotSpec;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -27,9 +28,8 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Acquire priority: {@link SandboxContext#getExternalSandbox()} &gt; {@link
  * SandboxContext#getExternalSandboxState()} &gt; persisted {@link SandboxState} &gt; {@link
- * SandboxClient#create}. Under DELETE, a failed resume falls back to fresh creation while keeping
- * the persisted snapshot id so the workspace restores from the previous archive. RETAIN propagates
- * state-load and resume failures rather than replacing a potentially live instance.
+ * SandboxClient#create}. A confirmed missing sandbox falls back to fresh creation using the
+ * persisted recovery checkpoint.
  *
  * <p>When a {@link SandboxExecutionGuard} is configured, the manager acquires an execution
  * {@link SandboxLease} before sandbox resume/create for isolation keys that are present. The
@@ -48,6 +48,7 @@ public class SandboxManager {
     private final SessionSandboxStateStore stateStore;
     private final String agentId;
     private final SandboxExecutionGuard executionGuard;
+    private final AtomicBoolean warnedNoopRetention = new AtomicBoolean();
 
     public SandboxManager(
             SandboxClient<?> client, SessionSandboxStateStore stateStore, String agentId) {
@@ -126,7 +127,7 @@ public class SandboxManager {
 
         // Priority 2: user-supplied state — guard does not apply
         if (sandboxContext.getExternalSandboxState() != null) {
-            Sandbox sandbox = client.resume(sandboxContext.getExternalSandboxState());
+            Sandbox sandbox = resume(sandboxContext.getExternalSandboxState(), sandboxContext);
             log.debug(
                     "[sandbox] Priority 2: resuming from explicit state: {}",
                     sandboxContext.getExternalSandboxState().getSessionId());
@@ -158,40 +159,38 @@ public class SandboxManager {
             lease = executionGuard.tryEnter(guardKey);
         }
 
+        if (releasePolicy == SandboxReleasePolicy.RETAIN
+                && lease == SandboxLease.noop()
+                && warnedNoopRetention.compareAndSet(false, true)) {
+            log.warn(
+                    "[sandbox] RETAIN has no execution guard. Serialize calls sharing an"
+                            + " isolation key, including across replicas.");
+        }
+
         try {
             String persistedSnapshotId = null;
+            SandboxState recoveryCheckpoint = null;
             if (scopeKey.isPresent()) {
-                try {
-                    Optional<String> stateJson = stateStore.load(scopeKey.get());
-                    if (stateJson.isPresent()) {
-                        log.debug(
-                                "[sandbox] Priority 3: resuming from persisted state (scope={})",
-                                scopeKey.get());
-                        SandboxState state =
-                                client.deserializeState(
-                                        stateJson.get(), sandboxContext.getSnapshotSpec());
-                        // Overwrite stale WorkspaceSpec with current application config
+                Optional<String> stateJson = stateStore.load(scopeKey.get());
+                if (stateJson.isPresent()) {
+                    SandboxState state =
+                            client.deserializeState(
+                                    stateJson.get(), sandboxContext.getSnapshotSpec());
+                    if (state.getSnapshot() != null) {
+                        persistedSnapshotId = state.getSnapshot().getId();
+                    }
+                    recoveryCheckpoint = state;
+                    if (!Boolean.TRUE.equals(state.getSnapshotOnly())) {
                         if (sandboxContext.getWorkspaceSpec() != null) {
                             state.setWorkspaceSpec(sandboxContext.getWorkspaceSpec().copy());
                         }
-                        if (state.getSnapshot() != null) {
-                            persistedSnapshotId = state.getSnapshot().getId();
+                        try {
+                            Sandbox sandbox = resume(state, sandboxContext);
+                            return SandboxAcquireResult.selfManaged(sandbox, lease, releasePolicy);
+                        } catch (SandboxException.SandboxNotFoundException missing) {
+                            log.debug("[sandbox] Persisted sandbox is gone for {}", scopeKey.get());
                         }
-                        Sandbox sandbox = client.resume(state);
-                        return SandboxAcquireResult.selfManaged(sandbox, lease, releasePolicy);
                     }
-                } catch (Exception e) {
-                    if (releasePolicy == SandboxReleasePolicy.RETAIN) {
-                        // The stored id may still name a live sandbox. Do not overwrite it with
-                        // a fresh instance when the state store or deserializer is unavailable.
-                        throw e;
-                    }
-                    log.warn(
-                            "[sandbox] Failed to load persisted state for scope {}, falling through"
-                                    + " to fresh create: {}",
-                            scopeKey.get(),
-                            e.getMessage(),
-                            e);
                 }
             }
 
@@ -204,11 +203,23 @@ public class SandboxManager {
             @SuppressWarnings("unchecked")
             SandboxClient<SandboxClientOptions> typedClient =
                     (SandboxClient<SandboxClientOptions>) client;
+            WorkspaceDurability durability =
+                    typedClient.durability(
+                            spec,
+                            sandboxContext.getSnapshotSpec(),
+                            sandboxContext.getClientOptions());
             Sandbox sandbox =
                     typedClient.create(
                             spec,
                             sandboxContext.getSnapshotSpec(),
                             sandboxContext.getClientOptions());
+            SandboxState state = sandbox.getState();
+            if (state != null) {
+                state.setDurability(durability);
+                if (recoveryCheckpoint != null) {
+                    client.carryOverRecoveryMetadata(recoveryCheckpoint, state);
+                }
+            }
             carryOverPersistedSnapshotId(
                     sandbox, persistedSnapshotId, sandboxContext.getSnapshotSpec());
             return SandboxAcquireResult.selfManaged(sandbox, lease, releasePolicy);
@@ -218,6 +229,16 @@ public class SandboxManager {
             lease.close();
             throw e;
         }
+    }
+
+    private Sandbox resume(SandboxState state, SandboxContext context) {
+        if (state.getDurability() == null) {
+            state.setDurability(
+                    state.getSnapshot() != null && state.getSnapshot().isPersistenceEnabled()
+                            ? WorkspaceDurability.ARCHIVED
+                            : WorkspaceDurability.forSnapshot(context.getSnapshotSpec()));
+        }
+        return client.resume(state);
     }
 
     /**
@@ -247,7 +268,16 @@ public class SandboxManager {
         state.setSnapshot(snapshotSpec.build(persistedSnapshotId));
     }
 
+    /** Releases a handle without writing a Harness recovery slot. */
     public void release(SandboxAcquireResult result) {
+        release(result, null, null);
+    }
+
+    /** Stops the sandbox and publishes any slot recovery state before automatic deletion. */
+    public void release(
+            SandboxAcquireResult result,
+            SandboxContext sandboxContext,
+            RuntimeContext runtimeContext) {
         if (result == null) {
             return;
         }
@@ -272,31 +302,76 @@ public class SandboxManager {
             log.warn("[sandbox] Sandbox stop failed: {}", e.getMessage(), e);
         }
 
+        Optional<SandboxIsolationKey> scopeKey =
+                runtimeContext == null
+                        ? Optional.empty()
+                        : resolveScope(sandboxContext, runtimeContext);
+        SandboxState state = sandbox.getState();
         if (result.getReleasePolicy() == SandboxReleasePolicy.RETAIN) {
-            // A failed persist must not prune snapshots still referenced by the last archive.
-            if (stopped) {
-                try {
+            try {
+                boolean saved =
+                        state == null || scopeKey.isEmpty() || saveState(state, scopeKey.get());
+                if (stopped && saved) {
                     sandbox.onRetained();
-                } catch (Exception e) {
-                    log.warn(
-                            "[sandbox] Retained sandbox maintenance failed: {}", e.getMessage(), e);
                 }
+            } catch (Exception e) {
+                log.warn("[sandbox] Retained sandbox maintenance failed: {}", e.getMessage(), e);
+            } finally {
+                abandon(sandbox);
             }
             return;
         }
 
+        boolean deleted = false;
         try {
-            sandbox.shutdown();
+            if (state != null && scopeKey.isPresent()) {
+                state.setSnapshotOnly(null);
+                if (!saveState(state, scopeKey.get())) {
+                    return;
+                }
+            }
+            deleted =
+                    stopped
+                            && result.allocatedByThisStart()
+                            && hasRecoverableWorkspace(state)
+                            && sandbox.shutdownStartAllocation();
+            if (deleted && state != null && scopeKey.isPresent()) {
+                state.setSnapshotOnly(true);
+                saveState(state, scopeKey.get());
+            }
         } catch (Exception e) {
-            log.warn("[sandbox] Sandbox shutdown failed: {}", e.getMessage(), e);
+            log.warn("[sandbox] Sandbox shutdown skipped or failed: {}", e.getMessage(), e);
+        } finally {
+            if (!deleted) {
+                abandon(sandbox);
+            }
         }
+    }
+
+    private static void abandon(Sandbox sandbox) {
+        try {
+            sandbox.abandon();
+        } catch (Exception e) {
+            log.warn("[sandbox] Sandbox abandon failed: {}", e.getMessage(), e);
+        }
+    }
+
+    private static boolean hasRecoverableWorkspace(SandboxState state) throws Exception {
+        return state == null
+                || !requiresArchive(state)
+                || (state.getSnapshot() != null && state.getSnapshot().isRestorable());
+    }
+
+    private static boolean requiresArchive(SandboxState state) {
+        return state.getDurability() != null
+                ? state.getDurability() == WorkspaceDurability.ARCHIVED
+                : state.getSnapshot() != null && state.getSnapshot().isPersistenceEnabled();
     }
 
     /**
      * Cleans up the allocations a failed start made, without overwriting the previous snapshot.
-     * Called for every {@link SandboxReleasePolicy} before the policy is applied: the backend
-     * distinguishes new allocations from pre-existing retained resources, so an instance that
-     * existed before the failed start is never destroyed.
+     * Called for every {@link SandboxReleasePolicy}. The backend identifies the allocation
+     * to roll back, and the handle is then abandoned without running the normal release path.
      *
      * @throws Exception propagated from {@link Sandbox#cleanupAfterStartFailure()}
      */
@@ -304,7 +379,20 @@ public class SandboxManager {
         if (result == null || !result.isSelfManaged() || result.getSandbox() == null) {
             return;
         }
-        result.getSandbox().cleanupAfterStartFailure();
+        Sandbox sandbox = result.getSandbox();
+        try {
+            sandbox.cleanupAfterStartFailure();
+        } catch (Exception failure) {
+            try {
+                sandbox.abandon();
+            } catch (Exception abandonFailure) {
+                if (abandonFailure != failure) {
+                    failure.addSuppressed(abandonFailure);
+                }
+            }
+            throw failure;
+        }
+        sandbox.abandon();
     }
 
     public void persistState(
@@ -325,26 +413,27 @@ public class SandboxManager {
             return;
         }
 
-        Optional<SandboxIsolationKey> scopeKey =
-                SandboxIsolationKey.resolve(
-                        sandboxContext != null ? sandboxContext.getIsolationScope() : null,
-                        runtimeContext,
-                        agentId);
-        if (scopeKey.isEmpty()) {
-            log.debug("[sandbox] No scope key available, skipping state persistence");
-            return;
-        }
+        resolveScope(sandboxContext, runtimeContext).ifPresent(key -> saveState(state, key));
+    }
 
+    private boolean saveState(SandboxState state, SandboxIsolationKey key) {
         try {
-            String json = client.serializeState(state);
-            stateStore.save(scopeKey.get(), json);
+            stateStore.save(key, client.serializeState(state));
             log.debug(
                     "[sandbox] Persisted sandbox state for scope {}: sessionId={}",
-                    scopeKey.get(),
+                    key,
                     state.getSessionId());
+            return true;
         } catch (Exception e) {
             log.warn("[sandbox] Failed to persist sandbox state: {}", e.getMessage(), e);
+            return false;
         }
+    }
+
+    private Optional<SandboxIsolationKey> resolveScope(
+            SandboxContext context, RuntimeContext runtime) {
+        return SandboxIsolationKey.resolve(
+                context != null ? context.getIsolationScope() : null, runtime, agentId);
     }
 
     public void clearState(SandboxContext sandboxContext, RuntimeContext runtimeContext) {

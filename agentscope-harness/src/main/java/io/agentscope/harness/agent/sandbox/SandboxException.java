@@ -215,6 +215,14 @@ public class SandboxException extends RuntimeException {
         }
     }
 
+    /** The provider confirmed that the persisted sandbox is gone. */
+    public static class SandboxNotFoundException extends SandboxRuntimeException {
+
+        public SandboxNotFoundException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
     /** Command submission was attempted, but its completion and exit code cannot be confirmed. */
     public static class ExecStatusUnknownException extends SandboxException {
 

@@ -55,11 +55,40 @@ public class KubernetesSandbox extends AbstractBaseSandbox implements SandboxFil
 
     private final KubernetesSandboxState k8sState;
     private final Sandbox sdkSandbox;
+    private boolean newClaim;
 
     public KubernetesSandbox(KubernetesSandboxState state, Sandbox sdkSandbox) {
+        this(state, sdkSandbox, false);
+    }
+
+    KubernetesSandbox(KubernetesSandboxState state, Sandbox sdkSandbox, boolean newClaim) {
         super(state);
         this.k8sState = state;
         this.sdkSandbox = sdkSandbox;
+        this.newClaim = newClaim;
+    }
+
+    @Override
+    protected void doPrepareSandbox() {
+        if (newClaim) {
+            recordStartAllocation(sdkSandbox.createdClaimUid());
+            newClaim = false;
+        }
+    }
+
+    @Override
+    protected String currentResourceId() {
+        return sdkSandbox.createdClaimUid();
+    }
+
+    @Override
+    protected void doReclaimStartAllocation(String uid) {
+        sdkSandbox.terminateCreatedClaim(uid);
+    }
+
+    @Override
+    public void abandon() {
+        sdkSandbox.closeConnection();
     }
 
     @Override
@@ -72,7 +101,11 @@ public class KubernetesSandbox extends AbstractBaseSandbox implements SandboxFil
             return;
         }
         try {
-            sdkSandbox.terminate();
+            if (currentResourceId() != null) {
+                sdkSandbox.terminateCreatedClaim(currentResourceId());
+            } else {
+                sdkSandbox.terminate();
+            }
             log.debug(
                     "[sandbox-k8s] Terminated claim {} in {}",
                     k8sState.getClaimName(),

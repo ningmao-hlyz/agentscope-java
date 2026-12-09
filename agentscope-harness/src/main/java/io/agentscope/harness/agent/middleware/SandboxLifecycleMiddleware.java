@@ -240,20 +240,20 @@ public class SandboxLifecycleMiddleware implements HarnessRuntimeMiddleware {
                 try {
                     markMirrorSandboxReleased(result);
                     if (started) {
-                        sandboxManager.release(result);
+                        sandboxManager.release(result, sandboxContext, ctx);
                     } else {
                         // Reclaim this start's allocations before applying the policy.
                         try {
                             sandboxManager.discard(result);
                         } catch (Exception cleanupFailure) {
-                            e.addSuppressed(cleanupFailure);
+                            if (cleanupFailure != e) {
+                                e.addSuppressed(cleanupFailure);
+                            }
                         }
                         if (result.getReleasePolicy() == SandboxReleasePolicy.RETAIN) {
                             // Persist invalidation flags before another acquire reloads stale
                             // ready/projection metadata from the state store.
                             sandboxManager.persistState(result, sandboxContext, ctx);
-                        } else {
-                            sandboxManager.release(result);
                         }
                     }
                 } catch (Exception releaseErr) {
@@ -295,20 +295,14 @@ public class SandboxLifecycleMiddleware implements HarnessRuntimeMiddleware {
         // sibling's binding (issue #2490); it only clears the field when it still points here.
         filesystemProxy.clearSandboxIfCurrent(result.getSandbox());
         SandboxContext sandboxContext = ctx.get(SandboxContext.class);
-        // Release (stop/persist workspace) first so state mutations made during stop — e.g.
-        // workspaceRootReady or per-session snapshot records — are captured by the persist below.
         try {
             markMirrorSandboxReleased(result);
-            sandboxManager.release(result);
+            sandboxManager.release(result, sandboxContext, ctx);
         } catch (Exception e) {
             log.warn("[sandbox-mw] Failed to release sandbox session: {}", e.getMessage(), e);
+        } finally {
+            result.getLease().close();
         }
-        try {
-            sandboxManager.persistState(result, sandboxContext, ctx);
-        } catch (Exception e) {
-            log.warn("[sandbox-mw] Failed to persist sandbox state: {}", e.getMessage(), e);
-        }
-        result.getLease().close();
     }
 
     private static void markMirrorSandboxReleased(SandboxAcquireResult result) {

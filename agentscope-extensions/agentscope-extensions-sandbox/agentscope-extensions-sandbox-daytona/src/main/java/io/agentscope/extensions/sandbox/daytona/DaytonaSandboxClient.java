@@ -20,6 +20,7 @@ import io.agentscope.harness.agent.sandbox.Sandbox;
 import io.agentscope.harness.agent.sandbox.SandboxClient;
 import io.agentscope.harness.agent.sandbox.SandboxException;
 import io.agentscope.harness.agent.sandbox.SandboxState;
+import io.agentscope.harness.agent.sandbox.WorkspaceDurability;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.agentscope.harness.agent.sandbox.json.HarnessSandboxJacksonModule;
 import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshotSpec;
@@ -50,6 +51,14 @@ public class DaytonaSandboxClient implements SandboxClient<DaytonaSandboxClientO
                                 .findAndRegisterModules()
                                 .registerModule(new HarnessSandboxJacksonModule())
                                 .registerModule(new DaytonaHarnessSandboxJacksonModule());
+    }
+
+    @Override
+    public WorkspaceDurability durability(
+            WorkspaceSpec workspace,
+            SandboxSnapshotSpec snapshot,
+            DaytonaSandboxClientOptions options) {
+        return WorkspaceDurability.forSnapshot(snapshot);
     }
 
     @Override

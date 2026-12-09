@@ -80,6 +80,11 @@ public final class SandboxAcquireResult {
         return new SandboxAcquireResult(sandbox, false, SandboxLease.noop());
     }
 
+    /** Whether provider creation was confirmed during the current start. */
+    public boolean allocatedByThisStart() {
+        return sandbox != null && sandbox.allocatedByThisStart();
+    }
+
     public Sandbox getSandbox() {
         return sandbox;
     }

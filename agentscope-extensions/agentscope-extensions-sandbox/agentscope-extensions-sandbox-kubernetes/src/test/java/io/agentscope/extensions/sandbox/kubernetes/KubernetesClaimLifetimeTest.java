@@ -18,11 +18,14 @@ package io.agentscope.extensions.sandbox.kubernetes;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
+import io.agentscope.extensions.sandbox.kubernetes.client.internal.K8sHelper;
 import io.agentscope.harness.agent.sandbox.SandboxContext;
+import io.agentscope.harness.agent.sandbox.SandboxException.SandboxNotFoundException;
 import io.agentscope.harness.agent.sandbox.SandboxException.SandboxRuntimeException;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.fabric8.kubernetes.client.ConfigBuilder;
@@ -36,10 +39,16 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class KubernetesClaimLifetimeTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final List<JsonNode> requests = new CopyOnWriteArrayList<>();
+    private final List<JsonNode> deletes = new CopyOnWriteArrayList<>();
+    private int createStatus = 422;
+    private volatile String currentUid;
+    private volatile int lookupStatus = 404;
     private HttpServer server;
     private KubernetesClient kube;
 
@@ -53,13 +62,31 @@ class KubernetesClaimLifetimeTest {
                     if (post) {
                         requests.add(mapper.readTree(exchange.getRequestBody().readAllBytes()));
                     }
-                    int code = post ? 422 : 404;
-                    byte[] response =
-                            ("{\"apiVersion\":\"v1\",\"kind\":\"Status\",\"code\":"
-                                            + code
-                                            + ",\"message\":\"fixture rejects after capturing"
-                                            + " request\"}")
-                                    .getBytes(StandardCharsets.UTF_8);
+                    String method = exchange.getRequestMethod();
+                    if ("DELETE".equals(method)) {
+                        deletes.add(mapper.readTree(exchange.getRequestBody().readAllBytes()));
+                    }
+                    int code = post ? createStatus : "GET".equals(method) ? lookupStatus : 404;
+                    JsonNode body =
+                            mapper.createObjectNode()
+                                    .put("apiVersion", "v1")
+                                    .put("kind", "Status")
+                                    .put("code", code);
+                    if ("GET".equals(method) && currentUid != null) {
+                        code = 200;
+                        body =
+                                mapper.createObjectNode()
+                                        .put("apiVersion", "extensions.agents.x-k8s.io/v1alpha1")
+                                        .put("kind", "SandboxClaim")
+                                        .set(
+                                                "metadata",
+                                                mapper.createObjectNode()
+                                                        .put("name", "claim")
+                                                        .put("namespace", "test")
+                                                        .put("uid", currentUid)
+                                                        .put("resourceVersion", "42"));
+                    }
+                    byte[] response = body.toString().getBytes(StandardCharsets.UTF_8);
                     exchange.getResponseHeaders().set("Content-Type", "application/json");
                     exchange.sendResponseHeaders(code, response.length);
                     exchange.getResponseBody().write(response);
@@ -81,6 +108,58 @@ class KubernetesClaimLifetimeTest {
     void closeKubernetesApi() {
         kube.close();
         server.stop(0);
+    }
+
+    @Test
+    void failedCreateDoesNotDeleteExistingClaim() {
+        createStatus = 409;
+        create(client(null), null);
+        assertEquals(0, deletes.size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"created-uid", "replacement-uid"})
+    void cleanupMatchesClaimUidAndLocksResourceVersion(String uid) {
+        currentUid = uid;
+        new K8sHelper(kube).deleteCreatedSandboxClaim("claim", "test", "created-uid");
+        if ("created-uid".equals(uid)) {
+            assertEquals(1, deletes.size());
+            assertEquals(
+                    "42", deletes.get(0).path("preconditions").path("resourceVersion").asText());
+        } else {
+            assertEquals(0, deletes.size());
+        }
+    }
+
+    @Test
+    void resumeRejectsAClaimWithTheSameNameAndDifferentUid() {
+        currentUid = "replacement-uid";
+        SandboxRuntimeException failure =
+                assertThrows(
+                        SandboxRuntimeException.class, () -> client(null).resume(savedState()));
+        assertTrue(failure.getMessage().contains("identity changed"));
+        assertTrue(deletes.isEmpty());
+        assertTrue(requests.isEmpty());
+    }
+
+    @Test
+    void resumeDistinguishesAConfirmedMissingClaimFromAnApiFailure() {
+        assertThrows(SandboxNotFoundException.class, () -> client(null).resume(savedState()));
+
+        lookupStatus = 403;
+        SandboxRuntimeException failure =
+                assertThrows(
+                        SandboxRuntimeException.class, () -> client(null).resume(savedState()));
+        assertFalse(failure instanceof SandboxNotFoundException);
+        assertTrue(requests.isEmpty());
+    }
+
+    private static KubernetesSandboxState savedState() {
+        KubernetesSandboxState state = new KubernetesSandboxState();
+        state.setClaimName("claim");
+        state.setNamespace("test");
+        state.setClaimUid("created-uid");
+        return state;
     }
 
     @Test
@@ -158,7 +237,7 @@ class KubernetesClaimLifetimeTest {
 
     private JsonNode create(
             KubernetesSandboxClient client, KubernetesSandboxClientOptions options) {
-        // The fixture answers 422, so creation fails after the request has been captured.
+        // The fixture rejects creation after capturing the request.
         assertThrows(
                 SandboxRuntimeException.class,
                 () -> client.create(new WorkspaceSpec(), null, options));

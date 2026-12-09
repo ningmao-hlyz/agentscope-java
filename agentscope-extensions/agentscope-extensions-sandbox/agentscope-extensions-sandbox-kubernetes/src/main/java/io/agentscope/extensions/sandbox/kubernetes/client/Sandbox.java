@@ -37,6 +37,8 @@ public class Sandbox {
     private static final Logger log = LoggerFactory.getLogger(Sandbox.class);
 
     private String claimName;
+    private String claimUid;
+    private String createdClaimUid;
     private final String sandboxId;
     private final String namespace;
     private final SandboxConnectionConfig connectionConfig;
@@ -237,8 +239,40 @@ public class Sandbox {
         if (claimName == null || claimName.isBlank()) {
             return;
         }
-        k8sHelper.deleteSandboxClaim(claimName, namespace);
+        if (claimUid != null) {
+            k8sHelper.deleteCreatedSandboxClaim(claimName, namespace, claimUid);
+        } else {
+            k8sHelper.deleteSandboxClaim(claimName, namespace);
+        }
         claimName = null;
+    }
+
+    void setCreatedClaimUid(String uid) {
+        createdClaimUid = uid;
+        claimUid = uid;
+    }
+
+    void setClaimUid(String uid) {
+        claimUid = uid;
+    }
+
+    /** The Kubernetes UID of the claim behind this handle. */
+    public String claimUid() {
+        return claimUid;
+    }
+
+    /** The UID returned by claim creation for this handle, if it created the claim. */
+    public String createdClaimUid() {
+        return createdClaimUid;
+    }
+
+    /** Closes the connection and conditionally deletes only the claim created by this handle. */
+    public void terminateCreatedClaim(String expectedUid) {
+        closeConnection();
+        if (claimName != null && expectedUid != null) {
+            k8sHelper.deleteCreatedSandboxClaim(claimName, namespace, expectedUid);
+            claimName = null;
+        }
     }
 
     SandboxConnector getConnector() {

@@ -17,17 +17,32 @@ package io.agentscope.harness.agent.sandbox.impl.docker;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.harness.agent.sandbox.ExecResult;
 import io.agentscope.harness.agent.sandbox.Sandbox;
+import io.agentscope.harness.agent.sandbox.SandboxErrorCode;
+import io.agentscope.harness.agent.sandbox.SandboxException;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.mockito.ArgumentCaptor;
 
 class DockerSandboxCommandTest {
 
@@ -79,6 +94,130 @@ class DockerSandboxCommandTest {
         assertTrue(
                 wrapper.indexOf("cat > $tmp") < wrapper.indexOf("sh $tmp"),
                 "wrapper must buffer the script before executing it");
+    }
+
+    @Test
+    void distinguishesMissingContainerFromAnUnreachableDaemon() throws Exception {
+        var state = new DockerSandboxState();
+        state.setWorkspaceSpec(new WorkspaceSpec());
+        var sandbox = spy(new DockerSandbox(state));
+        var daemonFailure =
+                new SandboxException.SandboxRuntimeException(
+                        SandboxErrorCode.WORKSPACE_START_ERROR,
+                        "Cannot connect to the Docker daemon");
+        var missing =
+                new SandboxException.SandboxRuntimeException(
+                        SandboxErrorCode.WORKSPACE_START_ERROR,
+                        "Error response from daemon: No such container: old-id");
+        doThrow(daemonFailure)
+                .doThrow(missing)
+                .doReturn("true\n")
+                .when(sandbox)
+                .runDockerCli(
+                        10,
+                        "docker",
+                        "container",
+                        "inspect",
+                        "-f",
+                        "{{.State.Running}}",
+                        "--",
+                        "old-id");
+
+        assertSame(
+                daemonFailure,
+                assertThrows(
+                        SandboxException.class, () -> sandbox.inspectContainerState("old-id")));
+        assertEquals(DockerSandbox.ContainerState.MISSING, sandbox.inspectContainerState("old-id"));
+        assertEquals(DockerSandbox.ContainerState.RUNNING, sandbox.inspectContainerState("old-id"));
+    }
+
+    @Test
+    void replacementUsesSavedConfigurationAndRollsBackItsExactContainer() throws Exception {
+        var client = new DockerSandboxClient();
+        var original =
+                client.create(
+                        new WorkspaceSpec(),
+                        null,
+                        new DockerSandboxClientOptions()
+                                .image("saved-image")
+                                .workspaceRoot("/saved-root"));
+        var state = (DockerSandboxState) original.getState();
+        String oldId = "a".repeat(64);
+        String replacementId = "b".repeat(64);
+        state.setContainerId(oldId);
+        state.setWorkspaceRootReady(true);
+
+        var restored =
+                (DockerSandbox)
+                        client.resume(client.deserializeState(client.serializeState(state)));
+        var sandbox = spy(restored);
+        doReturn(DockerSandbox.ContainerState.MISSING).when(sandbox).inspectContainerState(oldId);
+        doReturn(replacementId).when(sandbox).runDockerCli(eq(60), any(String[].class));
+        doThrow(new IOException("workspace initialization failed"))
+                .when(sandbox)
+                .doSetupWorkspace();
+        doNothing().when(sandbox).removeContainer(replacementId);
+
+        assertThrows(SandboxException.WorkspaceStartException.class, sandbox::start);
+        var command = ArgumentCaptor.forClass(String[].class);
+        verify(sandbox).runDockerCli(eq(60), command.capture());
+        assertTrue(List.of(command.getValue()).contains("saved-image"));
+        assertEquals("run", command.getValue()[1]);
+        assertEquals("/saved-root", ((DockerSandboxState) sandbox.getState()).getWorkspaceRoot());
+
+        sandbox.cleanupAfterStartFailure();
+
+        verify(sandbox).removeContainer(replacementId);
+        verify(sandbox, never()).removeContainer(oldId);
+        assertNull(((DockerSandboxState) sandbox.getState()).getContainerId());
+    }
+
+    @Test
+    void rollsBackOnlyTheLabeledAllocationWhenDockerRunFails() throws Exception {
+        var client = new DockerSandboxClient();
+        var sandbox = spy((DockerSandbox) client.create(new WorkspaceSpec(), null, null));
+        String id = "c".repeat(64);
+        var bindFailure = new IOException("port already in use");
+        doThrow(bindFailure).when(sandbox).runDockerCli(eq(60), any(String[].class));
+        doReturn(id).when(sandbox).runDockerCli(eq(10), any(String[].class));
+        doNothing().when(sandbox).removeContainer(id);
+
+        assertEquals(bindFailure, assertThrows(IOException.class, sandbox::start));
+        var command = ArgumentCaptor.forClass(String[].class);
+        verify(sandbox).runDockerCli(eq(60), command.capture());
+        var run = List.of(command.getValue());
+        String label = run.get(run.indexOf("--label") + 1);
+        verify(sandbox)
+                .runDockerCli(
+                        10,
+                        "docker",
+                        "container",
+                        "ls",
+                        "--all",
+                        "--quiet",
+                        "--no-trunc",
+                        "--filter",
+                        "label=" + label);
+        sandbox.cleanupAfterStartFailure();
+        sandbox.cleanupAfterStartFailure();
+
+        verify(sandbox).removeContainer(id);
+        assertNull(((DockerSandboxState) sandbox.getState()).getContainerId());
+    }
+
+    @Test
+    void failedRunDoesNotReclaimAnExistingContainerWithTheSameName() throws Exception {
+        var client = new DockerSandboxClient();
+        var sandbox = spy((DockerSandbox) client.create(new WorkspaceSpec(), null, null));
+        doThrow(new IOException("container name already in use"))
+                .when(sandbox)
+                .runDockerCli(eq(60), any(String[].class));
+        doReturn("").when(sandbox).runDockerCli(eq(10), any(String[].class));
+
+        assertThrows(IOException.class, sandbox::start);
+        sandbox.cleanupAfterStartFailure();
+
+        verify(sandbox, never()).removeContainer(any());
     }
 
     @Test

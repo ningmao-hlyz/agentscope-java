@@ -106,6 +106,9 @@ class KubernetesSandboxColdRestoreTest {
 
         var sdkSandbox = mock(io.agentscope.extensions.sandbox.kubernetes.client.Sandbox.class);
         when(sdkSandbox.isActive()).thenReturn(true);
+        when(sdkSandbox.claimUid()).thenReturn("claim-uid");
+        when(sdkSandbox.createdClaimUid()).thenReturn("claim-uid");
+        when(sdkSandbox.getPodIp()).thenThrow(new IllegalStateException("pod lookup unavailable"));
         CommandExecutor commands = mock(CommandExecutor.class);
         Filesystem files = mock(Filesystem.class);
         when(sdkSandbox.commands()).thenReturn(commands);
@@ -122,10 +125,13 @@ class KubernetesSandboxColdRestoreTest {
                         SandboxClient.class,
                         (sdk, construction) -> {
                             if (claimGone) {
-                                when(sdk.getSandbox("original-claim", "default"))
-                                        .thenThrow(new IllegalStateException("claim gone"));
+                                when(sdk.getSandbox("original-claim", "default", 30, null))
+                                        .thenThrow(
+                                                new io.agentscope.extensions.sandbox.kubernetes
+                                                        .client.exceptions.SandboxNotFoundException(
+                                                        "claim gone"));
                             } else {
-                                when(sdk.getSandbox("original-claim", "default"))
+                                when(sdk.getSandbox("original-claim", "default", 30, null))
                                         .thenReturn(sdkSandbox);
                             }
                             when(sdk.createSandbox(any(CreateSandboxOptions.class)))
@@ -147,6 +153,9 @@ class KubernetesSandboxColdRestoreTest {
                             .createSandbox(any(CreateSandboxOptions.class));
                 }
                 sandbox.start();
+                assertEquals(
+                        "claim-uid", ((KubernetesSandboxState) sandbox.getState()).getClaimUid());
+                assertEquals(claimGone, sandbox.allocatedByThisStart());
                 assertTrue(sandbox.isRunning());
                 if (!workspacePreserved) {
                     verify(storage).download(snapshotId);

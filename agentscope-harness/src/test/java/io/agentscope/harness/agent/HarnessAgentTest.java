@@ -17,6 +17,7 @@ package io.agentscope.harness.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -70,8 +71,10 @@ import io.agentscope.harness.agent.context.ContextSource;
 import io.agentscope.harness.agent.context.ContextSources;
 import io.agentscope.harness.agent.context.HarnessContextBuilder;
 import io.agentscope.harness.agent.context.TaskContextOptions;
+import io.agentscope.harness.agent.example.support.InMemorySandbox;
 import io.agentscope.harness.agent.example.support.InMemorySandboxClient;
 import io.agentscope.harness.agent.example.support.InMemorySandboxFilesystemSpec;
+import io.agentscope.harness.agent.example.support.InMemorySandboxState;
 import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
 import io.agentscope.harness.agent.filesystem.local.LocalFilesystem;
 import io.agentscope.harness.agent.filesystem.remote.store.InMemoryStore;
@@ -85,8 +88,11 @@ import io.agentscope.harness.agent.middleware.RepeatedFailureGuard;
 import io.agentscope.harness.agent.middleware.SubagentEntry;
 import io.agentscope.harness.agent.middleware.WorkspaceContextMiddleware;
 import io.agentscope.harness.agent.sandbox.SandboxAcquireResult;
+import io.agentscope.harness.agent.sandbox.SandboxClientOptions;
 import io.agentscope.harness.agent.sandbox.SandboxContext;
 import io.agentscope.harness.agent.sandbox.SandboxException;
+import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
+import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshotSpec;
 import io.agentscope.harness.agent.subagent.AgentSpecLoader;
 import io.agentscope.harness.agent.subagent.SubagentDeclaration;
 import io.agentscope.harness.agent.subagent.WorkspaceMode;
@@ -104,6 +110,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -957,7 +964,39 @@ class HarnessAgentTest {
     @Test
     void executionHandleCancelsTheHarnessAndReleasesItsSandboxBinding() throws Exception {
         Files.createDirectories(workspace);
-        InMemorySandboxFilesystemSpec spec = new InMemorySandboxFilesystemSpec();
+        CountDownLatch stopEntered = new CountDownLatch(1);
+        CountDownLatch finishStop = new CountDownLatch(1);
+        class BlockingStopSandbox extends InMemorySandbox {
+            BlockingStopSandbox(InMemorySandboxState state) {
+                super(state, 30);
+            }
+
+            @Override
+            public void stop() throws Exception {
+                stopEntered.countDown();
+                assertTrue(finishStop.await(10, TimeUnit.SECONDS));
+                super.stop();
+            }
+        }
+        var client =
+                new InMemorySandboxClient() {
+                    @Override
+                    public InMemorySandbox create(
+                            WorkspaceSpec workspaceSpec,
+                            SandboxSnapshotSpec snapshotSpec,
+                            SandboxClientOptions clientOptions) {
+                        var state =
+                                super.create(workspaceSpec, snapshotSpec, clientOptions).getState();
+                        return new BlockingStopSandbox((InMemorySandboxState) state);
+                    }
+
+                    @Override
+                    public InMemorySandbox resume(
+                            io.agentscope.harness.agent.sandbox.SandboxState state) {
+                        return new BlockingStopSandbox((InMemorySandboxState) state);
+                    }
+                };
+        InMemorySandboxFilesystemSpec spec = new InMemorySandboxFilesystemSpec(client);
         AtomicReference<RuntimeContext> active = new AtomicReference<>();
         AtomicReference<Throwable> failure = new AtomicReference<>();
         CountDownLatch entered = new CountDownLatch(1);
@@ -997,7 +1036,9 @@ class HarnessAgentTest {
             var run =
                     agent.prepareRun(
                             List.of(userText("hello")),
-                            RuntimeContext.builder().sessionId("active-run").build());
+                            RuntimeContext.builder()
+                                    .sessionId("active-run-" + java.util.UUID.randomUUID())
+                                    .build());
             var subscription =
                     run.stream()
                             .subscribe(
@@ -1012,7 +1053,11 @@ class HarnessAgentTest {
                 assertNotNull(active.get().get(SandboxAcquireResult.class));
                 SandboxAcquireResult acquired = active.get().get(SandboxAcquireResult.class);
                 var log = agent.threadJournal(active.get());
-                assertTrue(run.cancel());
+                assertInstanceOf(BlockingStopSandbox.class, acquired.getSandbox());
+                var cancelled = CompletableFuture.supplyAsync(run::cancel);
+                assertTrue(stopEntered.await(5, TimeUnit.SECONDS));
+                assertTrue(cancelled.get(5, TimeUnit.SECONDS));
+                finishStop.countDown();
                 Flux.interval(Duration.ofMillis(10))
                         .filter(ignored -> acquired.isReleased() && log.head().owner() == null)
                         .next()
@@ -1028,6 +1073,7 @@ class HarnessAgentTest {
                 assertTrue(failed.await(5, TimeUnit.SECONDS));
                 assertTrue(failure.get() instanceof CancellationException);
             } finally {
+                finishStop.countDown();
                 subscription.dispose();
             }
         }

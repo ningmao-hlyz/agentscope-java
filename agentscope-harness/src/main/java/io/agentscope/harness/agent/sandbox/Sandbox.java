@@ -60,12 +60,29 @@ public interface Sandbox extends AutoCloseable {
 
     /**
      * Releases the resources a failed {@link #start()} allocated, without persisting a partial
-     * workspace. Called once per failed start for every {@link SandboxReleasePolicy}, before the
-     * policy is applied to the sandbox recorded in the state: only this start's own allocations may
+     * workspace. Called once per failed start for every {@link SandboxReleasePolicy}. Only this
+     * start's own allocations may
      * be destroyed. No-op by default, so override it if {@link #start()} allocates resources,
      * whether or not the backend supports retention.
      */
     default void cleanupAfterStartFailure() throws Exception {}
+
+    /** Whether the current resource matches a confirmed allocation of the last start. */
+    default boolean allocatedByThisStart() {
+        return false;
+    }
+
+    /** Deletes the current allocation during normal release, if this start still owns it. */
+    default boolean shutdownStartAllocation() throws Exception {
+        if (!allocatedByThisStart()) {
+            return false;
+        }
+        shutdown();
+        return true;
+    }
+
+    /** Releases per-call connections, if any, while leaving the backing resource available. */
+    default void abandon() throws Exception {}
 
     @Override
     void close() throws Exception;

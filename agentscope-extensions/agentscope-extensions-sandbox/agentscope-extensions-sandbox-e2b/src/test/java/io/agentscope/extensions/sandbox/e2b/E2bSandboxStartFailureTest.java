@@ -353,52 +353,37 @@ class E2bSandboxStartFailureTest {
         nativeRestore = true;
         saved();
         connected("retained-live");
-        server.enqueue(new MockResponse().setBody("{\"sandboxID\":\"native-replacement\"}"));
+        connected("native-replacement");
         server.enqueue(new MockResponse().setResponseCode(500));
         server.enqueue(new MockResponse().setResponseCode(200));
+
+        failedCallPreservesStoredState();
+
+        request("POST", "/sandboxes/retained-live/connect");
+        request("POST", "/sandboxes");
+        request("DELETE", "/sandboxes/retained-live");
+        request("DELETE", "/sandboxes/native-replacement");
+        assertEquals(4, server.getRequestCount());
+        assertEquals("retained-live", state.getSandboxId());
+        assertFalse(state.isWorkspaceRootReady());
+    }
+
+    @Test
+    void deletePolicyDoesNotDeleteExistingInstanceAfterFailedStart() throws Exception {
+        failProbe = true;
+        context.put(
+                SandboxContext.class,
+                SandboxContext.builder()
+                        .externalSandboxState(state)
+                        .releasePolicy(SandboxReleasePolicy.DELETE)
+                        .build());
+        connected("retained-live");
 
         assertThrows(RuntimeException.class, () -> middleware.acquireForCall(context));
 
         request("POST", "/sandboxes/retained-live/connect");
-        request("POST", "/sandboxes");
-        request("DELETE", "/sandboxes/retained-live");
-        request("DELETE", "/sandboxes/native-replacement");
+        assertEquals(1, server.getRequestCount());
         assertEquals("retained-live", state.getSandboxId());
-        assertFalse(state.isWorkspaceRootReady());
-        assertNull(state.getWorkspaceProjectionHash());
-    }
-
-    @Test
-    void failedReplacementIsReclaimedBeforeTheDeletePolicyDestroysTheExistingInstance()
-            throws Exception {
-        options.setSnapshotRetention(0);
-        state.setWorkspaceRootReady(false);
-        state.setSnapshot(new LocalSnapshotSpec(temp).build("archive"));
-        state.getSnapshot()
-                .persist(new ByteArrayInputStream(E2bSnapshotRefs.encodeSnapshotId("latest")));
-        nativeRestore = true;
-        connected("retained-live");
-        server.enqueue(new MockResponse().setBody("{\"sandboxID\":\"native-replacement\"}"));
-        server.enqueue(new MockResponse().setResponseCode(500));
-        server.enqueue(new MockResponse().setResponseCode(200));
-        server.enqueue(new MockResponse().setResponseCode(200));
-        Sandbox sandbox = sandbox();
-
-        assertThrows(Exception.class, sandbox::start);
-
-        // Middleware order: reclaim the failed start's allocation, then let DELETE destroy the
-        // pre-existing instance.
-        sandbox.cleanupAfterStartFailure();
-        sandbox.shutdown();
-
-        request("POST", "/sandboxes/retained-live/connect");
-        request("POST", "/sandboxes");
-        request("DELETE", "/sandboxes/retained-live");
-        request("DELETE", "/sandboxes/native-replacement");
-        request("DELETE", "/sandboxes/retained-live");
-        assertEquals(5, server.getRequestCount());
-        assertNull(state.getSandboxId());
-        assertFalse(state.isWorkspaceRootReady());
     }
 
     @Test

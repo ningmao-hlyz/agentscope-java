@@ -22,6 +22,7 @@ import io.agentscope.harness.agent.sandbox.ExecResult;
 import io.agentscope.harness.agent.sandbox.SandboxErrorCode;
 import io.agentscope.harness.agent.sandbox.SandboxException;
 import io.agentscope.harness.agent.sandbox.SandboxFileTransfer;
+import io.agentscope.harness.agent.sandbox.WorkspaceDurability;
 import io.agentscope.harness.agent.sandbox.WorkspaceMountSupport;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshot;
@@ -72,9 +73,6 @@ public class E2bSandbox extends AbstractBaseSandbox implements SandboxFileTransf
      */
     private NativeSnapshotPlan nativeSnapshotPlan = NativeSnapshotPlan.DEFAULT;
 
-    // Only this start's allocation may be destroyed if initialization fails.
-    private String sandboxCreatedDuringStart;
-
     public E2bSandbox(E2bSandboxState state, E2bSandboxClientOptions opt) {
         super(alignWorkspaceRoot(state));
         this.e2bState = state;
@@ -96,7 +94,6 @@ public class E2bSandbox extends AbstractBaseSandbox implements SandboxFileTransf
 
     @Override
     protected void doPrepareSandbox() throws Exception {
-        sandboxCreatedDuringStart = null;
         if (WorkspaceMountSupport.hasBindMounts(e2bState.getWorkspaceSpec())) {
             log.warn(
                     "[sandbox-e2b] WorkspaceSpec contains bind_mount entries; "
@@ -158,19 +155,23 @@ public class E2bSandbox extends AbstractBaseSandbox implements SandboxFileTransf
         }
     }
 
-    /** Destroys only the instance allocated by this start; existing retained instances survive. */
     @Override
-    public void cleanupAfterStartFailure() throws Exception {
-        if (e2bState.isSandboxOwned() && sandboxCreatedDuringStart != null) {
-            platform.killSandbox(sandboxCreatedDuringStart);
-            if (sandboxCreatedDuringStart.equals(e2bState.getSandboxId())) {
-                e2bState.setSandboxId(null);
-                e2bState.setWorkspaceRootReady(false);
-                e2bState.setWorkspaceProjectionHash(null);
-            }
-            sandboxCreatedDuringStart = null;
-            // No snapshot GC: the stored archive still belongs to the previous successful call.
+    protected String currentResourceId() {
+        return e2bState.getSandboxId();
+    }
+
+    @Override
+    protected void doReclaimStartAllocation(String id) throws Exception {
+        platform.killSandbox(id);
+        if (id.equals(e2bState.getSandboxId())) {
+            clearSandboxState();
         }
+    }
+
+    @Override
+    protected void doShutdownStartAllocation(String id) throws Exception {
+        doReclaimStartAllocation(id);
+        cleanupSnapshots();
     }
 
     @Override
@@ -182,12 +183,14 @@ public class E2bSandbox extends AbstractBaseSandbox implements SandboxFileTransf
         if (id != null && !id.isBlank()) {
             platform.killSandbox(id);
         }
-        // A successful kill invalidates the id and avoids a dead reconnect on resume.
-        e2bState.setSandboxId(null);
-        e2bState.setWorkspaceRootReady(false);
-        e2bState.setWorkspaceProjectionHash(null);
+        clearSandboxState();
         // Destroying the sandbox unlocks templates that a retained release could not prune.
         cleanupSnapshots();
+    }
+
+    private void clearSandboxState() {
+        e2bState.setSandboxId(null);
+        markWorkspaceUnready();
     }
 
     @Override
@@ -365,10 +368,10 @@ public class E2bSandbox extends AbstractBaseSandbox implements SandboxFileTransf
                 sandboxCreated = true;
             }
         }
-        platform.applySandboxFields(e2bState, sandbox);
         if (sandboxCreated) {
-            sandboxCreatedDuringStart = e2bState.getSandboxId();
+            recordStartAllocation(sandbox.path("sandboxID").asText(null));
         }
+        platform.applySandboxFields(e2bState, sandbox);
         applyDefaultDomain();
         envd = null;
     }
@@ -404,6 +407,9 @@ public class E2bSandbox extends AbstractBaseSandbox implements SandboxFileTransf
     private JsonNode createSandboxForRestore() throws IOException {
         NativeSnapshotPeek peek = peekNativeSnapshot();
         if (peek.missing()) {
+            if (e2bState.getSandboxId() != null || !e2bState.getSnapshotIds().isEmpty()) {
+                rejectMissingRequiredArchive("E2B snapshot record is unavailable", null);
+            }
             nativeSnapshotPlan = NativeSnapshotPlan.ABSENT;
             log.warn(
                     "[sandbox-e2b] snapshot record {} is not restorable; creating an empty"
@@ -427,6 +433,8 @@ public class E2bSandbox extends AbstractBaseSandbox implements SandboxFileTransf
                     throw snapshotRestoreFailure(
                             "Failed to create sandbox from native snapshot " + snapshotId, e);
                 }
+                rejectMissingRequiredArchive(
+                        "E2B native snapshot is unavailable: " + snapshotId, e);
                 log.warn(
                         "[sandbox-e2b] native snapshot {} no longer exists (HTTP 404); creating an"
                                 + " empty workspace from the template",
@@ -458,17 +466,19 @@ public class E2bSandbox extends AbstractBaseSandbox implements SandboxFileTransf
         return created;
     }
 
+    private void rejectMissingRequiredArchive(String message, Exception cause) {
+        if (e2bState.getDurability() == WorkspaceDurability.ARCHIVED) {
+            throw new SandboxException.SandboxRuntimeException(
+                    SandboxErrorCode.SNAPSHOT_RESTORE_ERROR, message, cause);
+        }
+    }
+
     private SandboxException.SandboxRuntimeException snapshotRestoreFailure(
             String message, Exception cause) {
         return new SandboxException.SandboxRuntimeException(
                 SandboxErrorCode.SNAPSHOT_RESTORE_ERROR,
                 message + ": " + cause.getMessage(),
                 cause);
-    }
-
-    @Override
-    protected boolean isSandboxAllocationCreatedDuringStart() {
-        return sandboxCreatedDuringStart != null;
     }
 
     private void markWorkspaceUnready() {
@@ -524,16 +534,19 @@ public class E2bSandbox extends AbstractBaseSandbox implements SandboxFileTransf
             return;
         }
         String oldId = e2bState.getSandboxId();
-        boolean oldSandboxOwned = e2bState.isSandboxOwned();
         JsonNode created = createFromSnapshot(snapshotTemplateId, archive);
         String replacementId = created.path("sandboxID").asText(null);
-        if (oldSandboxOwned && oldId != null && !oldId.isBlank() && !oldId.equals(replacementId)) {
+        if (replacementId == null || replacementId.isBlank()) {
+            throw snapshotRestoreFailure(
+                    "E2B replacement response missing sandboxID",
+                    new IOException("Missing sandboxID"));
+        }
+        recordStartAllocation(replacementId);
+        if (!replacementId.equals(oldId) && oldId != null && e2bState.isSandboxOwned()) {
             try {
                 platform.killSandbox(oldId);
+                forgetStartAllocation(oldId);
             } catch (Exception e) {
-                // Keep the old state reachable for retry. The middleware discards the new
-                // allocation recorded here instead of silently losing both instance ids.
-                sandboxCreatedDuringStart = replacementId;
                 throw new SandboxException.SandboxRuntimeException(
                         SandboxErrorCode.WORKSPACE_START_ERROR,
                         "Failed to delete previous E2B sandbox " + oldId,
@@ -544,7 +557,6 @@ public class E2bSandbox extends AbstractBaseSandbox implements SandboxFileTransf
         // The replacement was allocated by this SDK even when the previous instance was
         // caller-owned; explicit cleanup and deletion must be able to destroy it.
         e2bState.setSandboxOwned(true);
-        sandboxCreatedDuringStart = e2bState.getSandboxId();
         applyDefaultDomain();
     }
 

@@ -17,7 +17,7 @@ package io.agentscope.harness.agent.sandbox;
 
 /** Policy for releasing SDK-managed sandboxes after an agent call. */
 public enum SandboxReleasePolicy {
-    /** Persist the workspace and destroy the sandbox (the compatibility default). */
+    /** Persist the workspace and destroy a confirmed allocation when safe (the default). */
     DELETE,
     /**
      * Persist the workspace and retain the sandbox for reuse until provider expiry or explicit

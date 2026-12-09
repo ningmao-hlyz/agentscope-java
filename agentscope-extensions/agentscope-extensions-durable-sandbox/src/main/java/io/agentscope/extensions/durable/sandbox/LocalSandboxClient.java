@@ -22,6 +22,7 @@ import io.agentscope.harness.agent.sandbox.Sandbox;
 import io.agentscope.harness.agent.sandbox.SandboxClient;
 import io.agentscope.harness.agent.sandbox.SandboxClientOptions;
 import io.agentscope.harness.agent.sandbox.SandboxState;
+import io.agentscope.harness.agent.sandbox.WorkspaceDurability;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.agentscope.harness.agent.sandbox.layout.DirEntry;
 import io.agentscope.harness.agent.sandbox.layout.FileEntry;
@@ -78,6 +79,13 @@ public final class LocalSandboxClient implements SandboxClient<SandboxClientOpti
 
     public String identity(Sandbox sandbox) {
         return state(sandbox.getState()).id;
+    }
+
+    @Override
+    public WorkspaceDurability durability(
+            WorkspaceSpec workspace, SandboxSnapshotSpec snapshot, SandboxClientOptions options) {
+        // The managed host directory is itself the resource deleted at shutdown.
+        return WorkspaceDurability.INSTANCE_ONLY;
     }
 
     @Override
@@ -206,19 +214,19 @@ public final class LocalSandboxClient implements SandboxClient<SandboxClientOpti
     @Override
     public String serializeState(SandboxState value) {
         var state = state(value);
-        return DurableJson.value(
-                        Map.of(
-                                "format",
-                                1,
-                                "id",
-                                state.id,
-                                "root",
-                                state.root,
-                                "environment",
-                                state.environment,
-                                "ready",
-                                state.isWorkspaceRootReady()))
-                .toString();
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("format", 1);
+        fields.put("id", state.id);
+        fields.put("root", state.root);
+        fields.put("environment", state.environment);
+        fields.put("ready", state.isWorkspaceRootReady());
+        if (state.getDurability() != null) {
+            fields.put("durability", state.getDurability().name());
+        }
+        if (Boolean.TRUE.equals(state.getSnapshotOnly())) {
+            fields.put("snapshotOnly", true);
+        }
+        return DurableJson.value(fields).toString();
     }
 
     @Override
@@ -235,12 +243,20 @@ public final class LocalSandboxClient implements SandboxClient<SandboxClientOpti
                                 throw new IllegalArgumentException("Invalid environment value");
                             environment.put(entry.getKey(), entry.getValue().textValue());
                         });
-        return state(
-                new State(
-                        value.required("id").asText(),
-                        value.required("root").asText(),
-                        environment,
-                        value.path("ready").asBoolean()));
+        State restored =
+                state(
+                        new State(
+                                value.required("id").asText(),
+                                value.required("root").asText(),
+                                environment,
+                                value.path("ready").asBoolean()));
+        if (value.hasNonNull("durability")) {
+            restored.setDurability(WorkspaceDurability.valueOf(value.get("durability").asText()));
+        }
+        if (value.path("snapshotOnly").asBoolean()) {
+            restored.setSnapshotOnly(true);
+        }
+        return restored;
     }
 
     private State state(SandboxState value) {
@@ -270,6 +286,7 @@ public final class LocalSandboxClient implements SandboxClient<SandboxClientOpti
         private final Map<Path, byte[]> files;
         private final Set<Path> directories;
         private boolean attempted;
+        private boolean allocatedByThisStart;
 
         LocalSandbox(State state, Map<Path, byte[]> files, Set<Path> directories) {
             this.state = state;
@@ -283,6 +300,7 @@ public final class LocalSandboxClient implements SandboxClient<SandboxClientOpti
 
         @Override
         public synchronized void start() throws IOException {
+            allocatedByThisStart = false;
             if (files == null || attempted) {
                 requireDirectory();
                 if (!state.isWorkspaceRootReady())
@@ -291,8 +309,22 @@ public final class LocalSandboxClient implements SandboxClient<SandboxClientOpti
             }
             attempted = true;
             Files.createDirectory(directory());
+            allocatedByThisStart = true;
             populate(directory());
             state.setWorkspaceRootReady(true);
+        }
+
+        @Override
+        public boolean allocatedByThisStart() {
+            return allocatedByThisStart;
+        }
+
+        @Override
+        public void cleanupAfterStartFailure() throws IOException {
+            if (allocatedByThisStart) {
+                shutdown();
+                allocatedByThisStart = false;
+            }
         }
 
         private void populate(Path directory) throws IOException {

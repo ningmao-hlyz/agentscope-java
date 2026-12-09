@@ -39,6 +39,7 @@ import io.agentscope.harness.agent.IsolationScope;
 import io.agentscope.harness.agent.filesystem.sandbox.SandboxBackedFilesystem;
 import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
 import io.agentscope.harness.agent.middleware.SandboxLifecycleMiddleware;
+import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshot;
 import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshotSpec;
 import java.io.IOException;
 import java.util.Optional;
@@ -73,14 +74,68 @@ class SandboxRetentionTest {
     }
 
     @Test
-    void defaultReleaseStillStopsThenShutsDown() throws Exception {
+    void defaultReleaseStopsThenShutsDownAConfirmedAllocation() throws Exception {
+        when(sandbox.allocatedByThisStart()).thenReturn(true);
+        when(sandbox.shutdownStartAllocation()).thenReturn(true);
         assertEquals(
                 SandboxReleasePolicy.DELETE, SandboxContext.builder().build().getReleasePolicy());
         manager.release(SandboxAcquireResult.selfManaged(sandbox));
         InOrder order = inOrder(sandbox);
         order.verify(sandbox).stop();
-        order.verify(sandbox).shutdown();
+        order.verify(sandbox).shutdownStartAllocation();
         verify(sandbox, never()).onRetained();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void archivedDeleteRequiresRestorableSnapshot(boolean restorable) throws Exception {
+        SandboxState state = new SandboxState() {};
+        SandboxSnapshot snapshot = mock(SandboxSnapshot.class);
+        state.setSnapshot(snapshot);
+        when(sandbox.getState()).thenReturn(state);
+        when(sandbox.allocatedByThisStart()).thenReturn(true);
+        if (restorable) {
+            when(sandbox.shutdownStartAllocation()).thenReturn(true);
+        }
+        when(snapshot.isRestorable()).thenReturn(restorable);
+        when(store.load(any())).thenReturn(Optional.empty());
+        when(client.create(any(), any(), any())).thenReturn(sandbox);
+        when(client.durability(any(), any(), any())).thenReturn(WorkspaceDurability.ARCHIVED);
+
+        manager.release(manager.acquire(context(SandboxReleasePolicy.DELETE), runtime()));
+
+        assertEquals(WorkspaceDurability.ARCHIVED, state.getDurability());
+        InOrder order = inOrder(sandbox, snapshot);
+        order.verify(sandbox).stop();
+        order.verify(snapshot).isRestorable();
+        verify(sandbox, times(restorable ? 1 : 0)).shutdownStartAllocation();
+        verify(sandbox, times(restorable ? 0 : 1)).abandon();
+    }
+
+    @Test
+    void legacyArchivedStateCannotBeDeletedWithoutARestorableSnapshot() throws Exception {
+        SandboxState state = new SandboxState() {};
+        SandboxSnapshot snapshot = mock(SandboxSnapshot.class);
+        state.setSnapshot(snapshot);
+        when(snapshot.isPersistenceEnabled()).thenReturn(true);
+        when(store.load(any())).thenReturn(Optional.of("legacy"));
+        when(client.deserializeState("legacy", null)).thenReturn(state);
+        when(client.resume(state)).thenReturn(sandbox);
+        when(sandbox.getState()).thenReturn(state);
+        when(sandbox.allocatedByThisStart()).thenReturn(true);
+
+        manager.release(manager.acquire(context(SandboxReleasePolicy.DELETE), runtime()));
+
+        assertEquals(WorkspaceDurability.ARCHIVED, state.getDurability());
+        verify(snapshot).isRestorable();
+        verify(sandbox, never()).shutdownStartAllocation();
+    }
+
+    @Test
+    void customSnapshotSpecDefaultsToArchived() {
+        var customSpec =
+                mock(io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshotSpec.class);
+        assertEquals(WorkspaceDurability.ARCHIVED, WorkspaceDurability.forSnapshot(customSpec));
     }
 
     @Test
@@ -102,14 +157,15 @@ class SandboxRetentionTest {
         new SandboxLifecycleMiddleware(guarded, new SandboxBackedFilesystem()).releaseForCall(ctx);
         InOrder order = inOrder(sandbox, store, lease);
         order.verify(sandbox).stop();
-        order.verify(sandbox).onRetained();
         order.verify(store).save(any(), eq("saved"));
+        order.verify(sandbox).onRetained();
+        order.verify(sandbox).abandon();
         order.verify(lease).close();
-        verify(sandbox, never()).shutdown();
+        verify(sandbox, never()).shutdownStartAllocation();
     }
 
     @Test
-    void currentPolicyAppliesToResumedState() throws Exception {
+    void resumedStateWithUnknownOwnershipIsAbandonedUnderDelete() throws Exception {
         when(client.supportsRetention()).thenReturn(true);
         when(store.load(any())).thenReturn(Optional.of("saved"));
         SandboxState state = mock(SandboxState.class);
@@ -119,10 +175,11 @@ class SandboxRetentionTest {
                 manager.acquire(context(SandboxReleasePolicy.RETAIN), runtime());
         manager.release(result);
         verify(sandbox).onRetained();
-        verify(sandbox, never()).shutdown();
+        verify(sandbox, never()).shutdownStartAllocation();
         // A subsequent call can turn retention off without changing serialized sandbox state.
         manager.release(manager.acquire(context(SandboxReleasePolicy.DELETE), runtime()));
-        verify(sandbox).shutdown();
+        verify(sandbox, never()).shutdownStartAllocation();
+        verify(sandbox, times(2)).abandon();
     }
 
     @Test
@@ -161,7 +218,7 @@ class SandboxRetentionTest {
         manager.release(result);
         manager.discard(result);
         verify(sandbox, never()).stop();
-        verify(sandbox, never()).shutdown();
+        verify(sandbox, never()).shutdownStartAllocation();
         verify(sandbox, never()).onRetained();
         verifyNoInteractions(client);
         verify(store, never()).load(any());
@@ -181,7 +238,7 @@ class SandboxRetentionTest {
         manager.release(manager.acquire(config, null));
         verify(sandbox).stop();
         verify(sandbox).onRetained();
-        verify(sandbox, never()).shutdown();
+        verify(sandbox, never()).shutdownStartAllocation();
         verify(store, never()).load(any());
         verify(store, never()).save(any(), any());
     }
@@ -192,7 +249,7 @@ class SandboxRetentionTest {
         manager.release(
                 SandboxAcquireResult.selfManaged(sandbox, null, SandboxReleasePolicy.RETAIN));
         verify(sandbox, never()).onRetained();
-        verify(sandbox, never()).shutdown();
+        verify(sandbox, never()).shutdownStartAllocation();
     }
 
     @Test
@@ -203,7 +260,7 @@ class SandboxRetentionTest {
                         manager.release(
                                 SandboxAcquireResult.selfManaged(
                                         sandbox, null, SandboxReleasePolicy.RETAIN)));
-        verify(sandbox, never()).shutdown();
+        verify(sandbox, never()).shutdownStartAllocation();
     }
 
     @ParameterizedTest
@@ -234,7 +291,7 @@ class SandboxRetentionTest {
                 thrown.getCause(),
                 "the start failure must remain the exception the caller sees");
         verify(sandbox).cleanupAfterStartFailure();
-        verify(sandbox, never()).shutdown();
+        verify(sandbox, never()).shutdownStartAllocation();
         verify(sandbox, never()).stop();
         verify(store).save(any(), any());
         verify(lease).close();
@@ -256,23 +313,15 @@ class SandboxRetentionTest {
     }
 
     @Test
-    void defaultPolicyStillCreatesSandboxWhenStateStoreIsUnavailable() throws Exception {
+    void unavailableStateStoreDoesNotCreateAnotherDeleteSandboxAndReleasesLease() throws Exception {
         when(store.load(any())).thenThrow(new IOException("store unavailable"));
-        when(client.create(any(), any(), any())).thenReturn(sandbox);
         SandboxLease lease = mock(SandboxLease.class);
         SandboxManager guarded = new SandboxManager(client, store, "agent", key -> lease);
-        SandboxAcquireResult result =
-                guarded.acquire(context(SandboxReleasePolicy.DELETE), runtime());
-        assertSame(sandbox, result.getSandbox());
-        assertSame(lease, result.getLease());
-        assertEquals(SandboxReleasePolicy.DELETE, result.getReleasePolicy());
-        verify(lease, never()).close();
-        guarded.release(result);
-        result.getLease().close();
-        InOrder order = inOrder(sandbox, lease);
-        order.verify(sandbox).stop();
-        order.verify(sandbox).shutdown();
-        order.verify(lease).close();
+        assertThrows(
+                IOException.class,
+                () -> guarded.acquire(context(SandboxReleasePolicy.DELETE), runtime()));
+        verify(client, never()).create(any(), any(), any());
+        verify(lease).close();
     }
 
     @Test
@@ -317,11 +366,11 @@ class SandboxRetentionTest {
         manager.release(
                 SandboxAcquireResult.selfManaged(sandbox, null, SandboxReleasePolicy.RETAIN));
         verify(sandbox).stop();
-        verify(sandbox, never()).shutdown();
+        verify(sandbox, never()).shutdownStartAllocation();
         manager.discard(SandboxAcquireResult.selfManaged(sandbox));
         // The default hook cannot tell which resource this start allocated, so it must neither
         // destroy the instance nor persist the partially initialized workspace again.
-        verify(sandbox, never()).shutdown();
+        verify(sandbox, never()).shutdownStartAllocation();
         verify(sandbox, times(1)).stop();
     }
 
@@ -335,7 +384,7 @@ class SandboxRetentionTest {
     }
 
     @Test
-    void defaultPolicyStillReleasesFailedStartAndClosesLease() throws Exception {
+    void defaultPolicyDiscardsFailedStartAndClosesLease() throws Exception {
         when(store.load(any())).thenReturn(Optional.empty());
         when(client.create(any(), any(), any())).thenReturn(sandbox);
         IOException failure = new IOException("start failed");
@@ -351,8 +400,9 @@ class SandboxRetentionTest {
         assertSame(failure, thrown.getCause());
         InOrder order = inOrder(sandbox, lease);
         order.verify(sandbox).cleanupAfterStartFailure();
-        order.verify(sandbox).stop();
-        order.verify(sandbox).shutdown();
+        order.verify(sandbox).abandon();
+        verify(sandbox, never()).stop();
+        verify(sandbox, never()).shutdownStartAllocation();
         order.verify(lease).close();
         verify(store, never()).save(any(), any());
         assertNull(ctx.get(SandboxAcquireResult.class));
@@ -386,8 +436,9 @@ class SandboxRetentionTest {
                 "the cleanup failure must reach the caller instead of only the server log");
         InOrder order = inOrder(sandbox, lease);
         order.verify(sandbox).cleanupAfterStartFailure();
-        order.verify(sandbox).stop();
-        order.verify(sandbox).shutdown();
+        order.verify(sandbox).abandon();
+        verify(sandbox, never()).stop();
+        verify(sandbox, never()).shutdownStartAllocation();
         order.verify(lease).close();
     }
 

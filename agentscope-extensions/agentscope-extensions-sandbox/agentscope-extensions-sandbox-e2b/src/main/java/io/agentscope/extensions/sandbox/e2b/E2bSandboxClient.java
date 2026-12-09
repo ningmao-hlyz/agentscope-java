@@ -21,6 +21,7 @@ import io.agentscope.harness.agent.sandbox.SandboxClient;
 import io.agentscope.harness.agent.sandbox.SandboxErrorCode;
 import io.agentscope.harness.agent.sandbox.SandboxException;
 import io.agentscope.harness.agent.sandbox.SandboxState;
+import io.agentscope.harness.agent.sandbox.WorkspaceDurability;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.agentscope.harness.agent.sandbox.json.HarnessSandboxJacksonModule;
 import io.agentscope.harness.agent.sandbox.snapshot.RemoteSandboxSnapshot;
@@ -53,6 +54,18 @@ public class E2bSandboxClient implements SandboxClient<E2bSandboxClientOptions> 
                                 .findAndRegisterModules()
                                 .registerModule(new HarnessSandboxJacksonModule())
                                 .registerModule(new E2bHarnessSandboxJacksonModule());
+    }
+
+    @Override
+    public WorkspaceDurability durability(
+            WorkspaceSpec workspace,
+            SandboxSnapshotSpec snapshot,
+            E2bSandboxClientOptions options) {
+        E2bSandboxClientOptions merged = merge(options);
+        String root = resolveWorkspaceRoot(workspace, merged.getWorkspaceRoot());
+        return isWorkspaceOnVolume(root, merged.getVolumeMounts())
+                ? WorkspaceDurability.EXTERNAL_MOUNT
+                : WorkspaceDurability.forSnapshot(snapshot);
     }
 
     @Override
@@ -129,6 +142,14 @@ public class E2bSandboxClient implements SandboxClient<E2bSandboxClientOptions> 
         resumed.setCodec(e2b.getCodec());
         resumed.setEnvdSandboxUrl(e2b.getEnvdSandboxUrl());
         return new E2bSandbox(e2b, resumed);
+    }
+
+    @Override
+    public void carryOverRecoveryMetadata(SandboxState checkpoint, SandboxState replacement) {
+        if (checkpoint instanceof E2bSandboxState previous
+                && replacement instanceof E2bSandboxState next) {
+            next.setSnapshotIds(new java.util.ArrayList<>(previous.getSnapshotIds()));
+        }
     }
 
     /**

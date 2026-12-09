@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.agentscope.harness.agent.sandbox.Sandbox;
 import io.agentscope.harness.agent.sandbox.SandboxContext;
+import io.agentscope.harness.agent.sandbox.WorkspaceDurability;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import org.junit.jupiter.api.Test;
 
@@ -106,6 +107,25 @@ class AgentRunSandboxWorkspaceRootTest {
     }
 
     @Test
+    void missingNasServerDoesNotClassifyNewWorkspaceAsMounted() {
+        var opt = options();
+        var mount = new AgentRunNasMountConfig();
+        mount.setMountDir("/mnt/nas");
+        mount.setServerAddr(" ");
+        opt.setNasConfig(mount);
+        var client = new AgentRunSandboxClient(opt, null);
+        var workspace = workspaceSpec("/mnt/nas/workspace");
+
+        assertEquals(WorkspaceDurability.INSTANCE_ONLY, client.durability(workspace, null, null));
+        var state = (AgentRunSandboxState) client.create(workspace, null, null).getState();
+        assertFalse(state.isWorkspaceOnNas());
+
+        state.setWorkspaceOnNas(true);
+        var resumed = client.resume(client.deserializeState(client.serializeState(state)));
+        assertTrue(((AgentRunSandboxState) resumed.getState()).isWorkspaceOnNas());
+    }
+
+    @Test
     void createMarksWorkspaceOnNasWhenSpecRootIsCoveredByMount() {
         AgentRunSandboxClient client = new AgentRunSandboxClient(options(), null);
         AgentRunSandboxClientOptions opts = options();
@@ -115,6 +135,12 @@ class AgentRunSandboxWorkspaceRootTest {
 
         AgentRunSandboxState state = (AgentRunSandboxState) sandbox.getState();
         assertTrue(state.isWorkspaceOnNas());
+        assertEquals(
+                WorkspaceDurability.EXTERNAL_MOUNT,
+                client.durability(workspaceSpec("/mnt/data/ws"), null, opts));
+        assertEquals(
+                WorkspaceDurability.INSTANCE_ONLY,
+                client.durability(workspaceSpec("/mnt/data-sibling/ws"), null, opts));
     }
 
     @Test
@@ -143,6 +169,7 @@ class AgentRunSandboxWorkspaceRootTest {
     private static AgentRunNasMountConfig nasMount(String mountDir) {
         AgentRunNasMountConfig nas = new AgentRunNasMountConfig();
         nas.setMountDir(mountDir);
+        nas.setServerAddr("nas.example.com");
         return nas;
     }
 

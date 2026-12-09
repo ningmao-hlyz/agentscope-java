@@ -15,20 +15,32 @@
  */
 package io.agentscope.extensions.sandbox.agentrun;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.agentscope.harness.agent.sandbox.SandboxAcquireResult;
+import io.agentscope.harness.agent.sandbox.SandboxClient;
+import io.agentscope.harness.agent.sandbox.SandboxErrorCode;
+import io.agentscope.harness.agent.sandbox.SandboxException;
+import io.agentscope.harness.agent.sandbox.SandboxManager;
+import io.agentscope.harness.agent.sandbox.SessionSandboxStateStore;
 import io.agentscope.harness.agent.sandbox.WorkspaceSpec;
 import io.agentscope.harness.agent.sandbox.snapshot.SandboxSnapshot;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class AgentRunSandboxShutdownTest {
 
@@ -74,6 +86,75 @@ class AgentRunSandboxShutdownTest {
 
         verify(mcp, times(1)).close();
         verify(http, times(1)).deleteSandbox("sbx-owned");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void failedStartDeletesOnlyProviderConfirmedAllocation(boolean createConfirmed)
+            throws Exception {
+        String id = "shared-id";
+        AgentRunMcpChannel mcp = mock(AgentRunMcpChannel.class);
+        AgentRunDataPlaneHttp http = mock(AgentRunDataPlaneHttp.class);
+        when(http.getSandbox(id))
+                .thenThrow(new SandboxException.SandboxNotFoundException("sandbox gone", null));
+        var failure =
+                new SandboxException.SandboxRuntimeException(
+                        SandboxErrorCode.WORKSPACE_START_ERROR,
+                        createConfirmed ? "readiness check failed" : "AgentRun HTTP 409");
+        if (createConfirmed) {
+            doThrow(failure).when(http).waitUntilReady(id, 300);
+        } else {
+            when(http.createSandbox(id)).thenThrow(failure);
+        }
+
+        AgentRunSandbox sandbox = new AgentRunSandbox(state(id, true), options(), http, mcp);
+
+        assertSame(failure, assertThrows(Exception.class, sandbox::start));
+        if (createConfirmed) {
+            assertTrue(sandbox.allocatedByThisStart());
+        } else {
+            assertFalse(sandbox.allocatedByThisStart());
+        }
+        sandbox.cleanupAfterStartFailure();
+        assertFalse(sandbox.allocatedByThisStart());
+        verify(http, times(createConfirmed ? 1 : 0)).deleteSandbox(id);
+    }
+
+    @Test
+    void failedNasSyncKeepsTheInstanceDuringAutomaticDelete() throws Exception {
+        var mcp = mock(AgentRunMcpChannel.class);
+        var http = mock(AgentRunDataPlaneHttp.class);
+        var state = state("sbx-nas", true);
+        state.setWorkspaceOnNas(true);
+        var sandbox = spy(new AgentRunSandbox(state, options(), http, mcp));
+        doReturn(true).when(sandbox).allocatedByThisStart();
+        when(mcp.exec("sync", null, 5))
+                .thenReturn(new AgentRunMcpChannel.ExecResult(1, "", "sync failed"));
+        var store = mock(SessionSandboxStateStore.class);
+        when(store.getAgentId()).thenReturn("agent");
+        var manager = new SandboxManager(mock(SandboxClient.class), store, "agent");
+
+        manager.release(SandboxAcquireResult.selfManaged(sandbox));
+
+        verify(mcp).exec("sync", null, 5);
+        verify(mcp).close();
+        verify(http, never()).deleteSandbox(any());
+    }
+
+    @Test
+    void expiredNasSandboxRequiresMountConfigurationBeforeRecreating() throws Exception {
+        var mcp = mock(AgentRunMcpChannel.class);
+        var http = mock(AgentRunDataPlaneHttp.class);
+        var state = state("sbx-nas", true);
+        state.setWorkspaceOnNas(true);
+        when(http.getSandbox("sbx-nas"))
+                .thenThrow(new SandboxException.SandboxNotFoundException("sandbox gone", null));
+        var sandbox = new AgentRunSandbox(state, options(), http, mcp);
+
+        assertThrows(SandboxException.SandboxConfigurationException.class, sandbox::start);
+
+        verify(http, never()).createSandbox(any());
+        assertTrue(state.isWorkspaceOnNas());
     }
 
     @Test

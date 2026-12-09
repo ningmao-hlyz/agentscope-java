@@ -167,6 +167,32 @@ public class K8sHelper {
         }
     }
 
+    /** Deletes a confirmed allocation only while the same claim version still exists. */
+    public void deleteCreatedSandboxClaim(String name, String namespace, String uid) {
+        if (uid == null || uid.isBlank()) {
+            return;
+        }
+        var claim = client.resources(SandboxClaim.class).inNamespace(namespace).withName(name);
+        SandboxClaim current = claim.get();
+        if (current == null || !uid.equals(current.getMetadata().getUid())) {
+            return;
+        }
+        String version = current.getMetadata().getResourceVersion();
+        if (version == null || version.isBlank()) {
+            throw new SandboxException("SandboxClaim has no resource version: " + name);
+        }
+        claim.lockResourceVersion(version).delete();
+    }
+
+    public void waitForClaimDeletion(
+            String name, String namespace, String uid, long timeoutSeconds) {
+        var claim = client.resources(SandboxClaim.class).inNamespace(namespace).withName(name);
+        claim.waitUntilCondition(
+                current -> current == null || !uid.equals(current.getMetadata().getUid()),
+                timeoutSeconds,
+                TimeUnit.SECONDS);
+    }
+
     /**
      * Gets a SandboxClaim, or null if not found.
      *

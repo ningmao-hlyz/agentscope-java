@@ -40,9 +40,11 @@ class DockerSandboxRunCommandTest {
     private static List<String> buildRunCommand(DockerSandboxState state, String containerName)
             throws Exception {
         DockerSandbox sandbox = new DockerSandbox(state);
-        Method m = DockerSandbox.class.getDeclaredMethod("buildDockerRunCommand", String.class);
+        Method m =
+                DockerSandbox.class.getDeclaredMethod(
+                        "buildDockerRunCommand", String.class, String.class);
         m.setAccessible(true);
-        return (List<String>) m.invoke(sandbox, containerName);
+        return (List<String>) m.invoke(sandbox, containerName, "io.agentscope.test=allocation");
     }
 
     private static DockerSandboxState minimalState() {

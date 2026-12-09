@@ -58,6 +58,16 @@ public class DaytonaSandbox extends AbstractBaseSandbox {
     }
 
     @Override
+    protected String currentResourceId() {
+        return daytonaState.getSandboxId();
+    }
+
+    @Override
+    protected void doReclaimStartAllocation(String id) throws Exception {
+        http.deleteSandbox(id);
+    }
+
+    @Override
     public void shutdown() throws Exception {
         if (!daytonaState.isSandboxOwned()) {
             return;
@@ -173,25 +183,34 @@ public class DaytonaSandbox extends AbstractBaseSandbox {
     }
 
     private void ensureSandbox() throws Exception {
-        if (daytonaState.getSandboxId() == null || daytonaState.getSandboxId().isBlank()) {
-            String id = http.createSandbox();
-            daytonaState.setSandboxId(id);
-            http.startSandbox(id);
-            http.waitUntilStarted(id, 300);
-            return;
+        String id = daytonaState.getSandboxId();
+        int readyTimeout = 120;
+        if (id == null || id.isBlank()) {
+            id = createSandbox();
+            readyTimeout = 300;
+        } else {
+            try {
+                http.getSandbox(id);
+            } catch (SandboxException.SandboxNotFoundException missing) {
+                if (!daytonaState.isSandboxOwned()) {
+                    throw missing;
+                }
+                daytonaState.setWorkspaceRootReady(false);
+                daytonaState.setWorkspaceProjectionHash(null);
+                id = createSandbox();
+                readyTimeout = 300;
+            }
         }
-        try {
-            http.getSandbox(daytonaState.getSandboxId());
-        } catch (Exception e) {
-            daytonaState.setWorkspaceRootReady(false);
-            String id = http.createSandbox();
-            daytonaState.setSandboxId(id);
-            http.startSandbox(id);
-            http.waitUntilStarted(id, 300);
-            return;
-        }
-        http.startSandbox(daytonaState.getSandboxId());
-        http.waitUntilStarted(daytonaState.getSandboxId(), 120);
+        http.startSandbox(id);
+        http.waitUntilStarted(id, readyTimeout);
+    }
+
+    private String createSandbox() throws Exception {
+        String id = http.createSandbox();
+        recordStartAllocation(id);
+        daytonaState.setSandboxId(id);
+        daytonaState.setSandboxOwned(true);
+        return id;
     }
 
     private static String relativeCwd(String abs) {
