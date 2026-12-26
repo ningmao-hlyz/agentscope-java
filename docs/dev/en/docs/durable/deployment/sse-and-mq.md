@@ -253,6 +253,8 @@ For native manual interactions the provider call ID (the interaction's `requestI
 
 If the old writer already parked at `external_execution` using the approval's interaction ID and key, refresh the pending interaction after upgrade. Submit the actual output under that ID with a fresh response request ID. The persisted `confirmation.applied` identifies the earlier decision. Retrying the original approval request returns its original receipt. New two-stage requests have separate public interaction IDs.
 
+For an old shared ID, a bare boolean could be a delayed approval. To return a boolean result, send an explicit `tool_response` with a text block containing `true` or `false`.
+
 Drain old Java Brain and API/backend replicas before enabling long IDs or manual tool results that follow approval. For example, an older adapter can reopen a Turn with an accepted manual result under `interaction-ref:…` and park again on `interaction:call-1` for provider call `call-1`. The result remains unapplied. An older backend can also fail when it derives an event ID from a long response request ID. After approval, respond to the current `external_execution` interaction ID with the tool output. The provider call ID stays the same in both phases.
 
 Before a downgrade, finish affected Turns on the upgraded replicas or restore a consistent pre-upgrade backup. A drain can leave Turns parked for a response. Check pending interactions before handing the store back to an older binary.

@@ -1372,8 +1372,14 @@ public abstract class UserApiContract {
         assertEquals(receipt, turn.respond("decision", "original", true));
         assertEquals("original", turn.answerableInteractions().get(0).id());
         assertEquals(BlockerKind.MANUAL_TOOL_RESULT, turn.progress().blockers().get(0).kind());
-        var response = turn.respond("output", "original", DurableJson.value(false));
-        assertEquals(response, turn.respond("output", "original", DurableJson.value(false)));
+        code(
+                DurableException.Code.CONFLICT,
+                () -> turn.respond("later-decision", "original", true));
+        assertEquals("original", turn.answerableInteractions().get(0).id());
+        var resultValue =
+                new DurableMessages.ToolResponse(false, List.of(new DurableMessages.Text("false")));
+        var response = turn.respondTool("output", "original", resultValue);
+        assertEquals(response, turn.respondTool("output", "original", resultValue));
         assertTrue(turn.answerableInteractions().isEmpty());
         code(DurableException.Code.CONFLICT, () -> turn.respond("other", "original", true));
     }

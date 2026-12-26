@@ -806,24 +806,47 @@ public final class TransactionalSessionBackend implements SessionBackend {
     private static final Set<String> MANUAL_INTERACTIONS =
             Set.of("confirmation", "external_execution");
 
+    private enum InteractionResponse {
+        NONE,
+        APPLIED_APPROVAL,
+        ANSWERED
+    }
+
+    private static InteractionResponse responseState(
+            State state,
+            String turnId,
+            JsonNode interaction,
+            List<Signal> matching,
+            Set<String> consumed) {
+        boolean manual = "external_execution".equals(interaction.path("kind").asText());
+        var found = InteractionResponse.NONE;
+        for (var signal : matching) {
+            if (!manual
+                    || !consumed.contains(signal.id())
+                    || !state.eventDigests.containsKey(confirmationAppliedId(turnId, signal.id())))
+                return InteractionResponse.ANSWERED;
+            // An old writer could give the approval and its manual result the same key.
+            found = InteractionResponse.APPLIED_APPROVAL;
+        }
+        return found;
+    }
+
     private static Predicate<JsonNode> interactionAnswered(State state, TurnData turn) {
+        var withdrawn = Set.copyOf(turn.withdrawn);
+        var consumed = Set.copyOf(turn.consumed);
         var responses =
                 turn.signals.values().stream()
-                        .filter(signal -> !turn.withdrawn.contains(signal.id()))
+                        .filter(signal -> !withdrawn.contains(signal.id()))
                         .collect(Collectors.groupingBy(Signal::key));
-        return interaction -> {
-            var matching = responses.get(Interaction.effectiveSignalKey(interaction));
-            if (matching == null) return false;
-            if (!"external_execution".equals(interaction.path("kind").asText())) return true;
-            // An older writer could reuse an approval's key for its manual result.
-            // Only a committed confirmation.applied identifies the earlier decision.
-            return matching.stream()
-                    .anyMatch(
-                            signal ->
-                                    !turn.consumed.contains(signal.id())
-                                            || !state.eventDigests.containsKey(
-                                                    confirmationAppliedId(turn.id, signal.id())));
-        };
+        return interaction ->
+                responseState(
+                                state,
+                                turn.id,
+                                interaction,
+                                responses.getOrDefault(
+                                        Interaction.effectiveSignalKey(interaction), List.of()),
+                                consumed)
+                        == InteractionResponse.ANSWERED;
     }
 
     private static boolean waitsForInteraction(TurnData turn) {
@@ -1385,7 +1408,29 @@ public final class TransactionalSessionBackend implements SessionBackend {
                                 boolean structuredTool = ToolResponse.matches(value);
                                 if (structuredTool) DurableProtocol.validate("toolResponse", value);
                                 String waitKey = Interaction.effectiveSignalKey(interaction);
-                                if (interactionAnswered(s, turn).test(interaction))
+                                var withdrawn = Set.copyOf(turn.withdrawn);
+                                var matching =
+                                        turn.signals.values().stream()
+                                                .filter(
+                                                        signal ->
+                                                                waitKey.equals(signal.key())
+                                                                        && !withdrawn.contains(
+                                                                                signal.id()))
+                                                .toList();
+                                var prior =
+                                        responseState(
+                                                s,
+                                                turn.id,
+                                                interaction,
+                                                matching,
+                                                Set.copyOf(turn.consumed));
+                                if (prior == InteractionResponse.APPLIED_APPROVAL
+                                        && value.isBoolean())
+                                    throw error(
+                                            DurableException.Code.CONFLICT,
+                                            "This ID also identified an approval. Submit a typed"
+                                                    + " tool response for a boolean result.");
+                                if (prior == InteractionResponse.ANSWERED)
                                     throw error(
                                             DurableException.Code.CONFLICT,
                                             "Interaction already has a response");
