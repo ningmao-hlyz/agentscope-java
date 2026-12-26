@@ -23,6 +23,7 @@ async function workspaceFixture(page: Page, editable = true) {
   page.on('pageerror', error => errors.push(error.message));
   let definition: { tools: unknown[]; mcpServers: unknown[] } = { tools: [], mcpServers: [] };
   let version = 1;
+  let instructions = workspaceFile('AGENTS.md', '');
   const attempts: number[] = [];
   const token = `test.${Buffer.from(JSON.stringify({ username: 'alice', roles: ['admin'] })).toString('base64url')}.test`;
   await page.addInitScript(token => localStorage.setItem('managed_agents_token', token), token);
@@ -35,7 +36,7 @@ async function workspaceFixture(page: Page, editable = true) {
     if (path === '/api/v1/me/scope') return json({ tenant: 'default', namespace: 'default', mode: 'single', selectorVisible: false, namespaces: [{ tenant: 'default', name: 'default', roles: ['admin', 'developer', 'operator', 'member'] }] });
     if (path.endsWith('/resources/workspace/review/access')) return json({ decisions: [{ action: 'edit', allowed: editable }] });
     if (path === '/api/workspaces/review/revisions' || path === '/api/workspaces/review/agents') return json({ items: [] });
-    if (path === '/api/workspaces/review') return json({ id: 'review', name: 'Managed MCP review', version: 1 });
+    if (path === '/api/workspaces/review') return json({ id: 'review', name: 'Managed MCP review', version });
     if (path === '/api/toolsets/builtin') return json([{ id: 'workspace_read_file', requiresExplicitEnable: true }]);
     if (path === '/api/toolsets/mcp-catalog') return json([{ id: 'docs', name: 'Docs', url: 'https://docs.example/mcp' }]);
     if (path === '/api/workspaces/review/tools') {
@@ -50,7 +51,15 @@ async function workspaceFixture(page: Page, editable = true) {
       }
       return json({ ...definition, version });
     }
-    if (path.endsWith('/file')) return json(workspaceFile('AGENTS.md', ''));
+    if (path === '/api/workspaces/review/file') {
+      if (route.request().method() === 'PUT') {
+        const { path: name, content, expectedRevision } = route.request().postDataJSON();
+        if (expectedRevision !== instructions.revision) return route.fulfill({ status: 409 });
+        instructions = workspaceFile(name, content);
+        version++;
+      }
+      return json(instructions);
+    }
     return json([]);
   });
   return {
@@ -94,6 +103,31 @@ test('workspace MCP editor persists scoped policies and removes their server bin
   expect(state.definition.mcpServers).toEqual([expect.objectContaining({ name: 'local-docs', transport: 'stdio', command: 'node', args: ['server.js'] })]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(state.errors).toEqual([]);
+});
+
+test('saving workspace instructions refreshes the tool snapshot for the first toggle', async ({ page }) => {
+  const state = await workspaceFixture(page);
+  await page.goto('/managed/workspaces/review?tab=agentsmd');
+  const instructions = page.getByLabel('AGENTS.md content');
+  await expect(instructions).toBeEditable();
+  const server = { name: 'shared', transport: 'http', url: 'https://shared.example/mcp' };
+  state.concurrentSave({ tools: [], mcpServers: [server] });
+  await instructions.fill('Updated instructions');
+  await page.getByRole('button', { name: 'Save AGENTS.md' }).click();
+  await expect(page.getByText(/v3 · skills/)).toBeVisible();
+
+  await page.getByRole('button', { name: 'Tools', exact: true }).click();
+  const toggle = page.getByRole('checkbox', { name: /workspace_read_file/ });
+  await toggle.click();
+  await expect.poll(() => state.attempts).toEqual([3]);
+  await expect(toggle).toBeChecked();
+  expect(state.definition.mcpServers).toEqual([server]);
+
+  state.concurrentSave({ tools: [], mcpServers: [] });
+  await toggle.click();
+  await expect(page.getByRole('alert')).toContainText('Workspace draft changed');
+  expect(state.attempts).toEqual([3, 4]);
+  expect(state.definition).toEqual({ tools: [], mcpServers: [] });
 });
 
 test('failed tool load and stale MCP edits require an explicit reload', async ({ page }) => {

@@ -343,6 +343,43 @@ async function openResourceEditor(page: Page, files: string[] = []) {
   return page.getByRole('dialog', { name: '工作区与记忆' });
 }
 
+test('published workspace history loads on expansion and refreshes for the next selection', async ({ page }) => {
+  const { saves } = await fixture(page, 'managed');
+  let version = 2;
+  const reads: number[] = [];
+  await page.route('**/api/workspaces/pack/revisions', route => {
+    reads.push(version);
+    return route.fulfill({ json: { items: [{ version, createdAt: '2026-01-01T00:00:00Z' }] } });
+  });
+  const dialog = await openResourceEditor(page);
+  const history = dialog.locator('details').filter({ has: page.locator('summary', { hasText: '已发布版本' }) });
+  const summary = history.locator('summary');
+  await expect(dialog.getByLabel('文件路径')).toBeVisible();
+  await expect(history).toHaveJSProperty('open', false);
+  expect(reads).toEqual([]);
+
+  await summary.click();
+  await expect(history.getByText(/v2 ·/)).toBeVisible();
+  await summary.click();
+  await summary.click();
+  await expect(history.getByText(/v2 ·/)).toBeVisible();
+  expect(reads).toEqual([2]);
+
+  await summary.click();
+  version = 3;
+  await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/workspaces/pack/files'),
+    dialog.getByRole('button', { name: '刷新设置' }).click(),
+  ]);
+  await expect(history).toHaveJSProperty('open', false);
+  expect(reads).toEqual([2]);
+  await summary.click();
+  await expect(history.getByText(/v3 ·/)).toBeVisible();
+  expect(reads).toEqual([2, 3]);
+  await history.getByRole('button', { name: '应用此版本' }).click();
+  await expect.poll(() => saves.map(s => s.workspaceBinding.version)).toEqual([3]);
+});
+
 test('resource MCP form saves and removes only against the opened tools version', async ({ page }) => {
   const state = await fixture(page, 'managed');
   const builtin = { type: 'agent_toolset', configs: [{ name: 'workspace_read_file', enabled: true }] };
@@ -388,6 +425,35 @@ test('resource MCP form saves and removes only against the opened tools version'
   });
   expect(state.saves).toEqual([]);
   expect(state.errors).toEqual([]);
+});
+
+test('a new child draft restores its editable name when returning to the tab', async ({ page }) => {
+  await fixture(page, 'managed');
+  await page.route('**/api/workspaces/pack/subagents', route => route.fulfill({ json: [] }));
+  const name = 'weekly-review';
+  const markdown = 'Weekly draft';
+  const writes: unknown[] = [];
+  await page.route('**/api/workspaces/pack/subagents/' + name, route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { name, markdown, revision: 'v1' } });
+  });
+  const dialog = await openResourceEditor(page);
+  const childTab = dialog.getByRole('button', { name: '子 Agent', exact: true });
+  await childTab.click();
+  const nameField = dialog.getByLabel('子 Agent 名称');
+  const definition = dialog.getByLabel('子 Agent 定义');
+  await nameField.fill(name);
+  await definition.fill(markdown);
+  await dialog.getByRole('button', { name: '工作区', exact: true }).click();
+  await childTab.click();
+  await expect(nameField).toHaveValue(name);
+  await expect(nameField).toBeEditable();
+  const backup = dialog.getByLabel('未保存的草稿 · subagents/' + name + '.md');
+  await expect(backup).toHaveValue(markdown);
+  await definition.fill(await backup.inputValue());
+  await dialog.getByRole('button', { name: '保存子 Agent' }).click();
+  await expect(dialog.getByRole('status')).toContainText('子 Agent 已保存');
+  expect(writes).toEqual([{ markdown, createOnly: true }]);
 });
 
 test('resource child editors preserve raw Markdown and reject conflicting saves and deletes', async ({ page }) => {

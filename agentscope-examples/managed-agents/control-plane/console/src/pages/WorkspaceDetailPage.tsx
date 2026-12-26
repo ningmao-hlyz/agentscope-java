@@ -189,6 +189,7 @@ function WorkspaceDetail({ id }: { id: string }) {
       const content = agentsMd.text.serialize();
       const revision = await writeWorkspaceFile(id, 'AGENTS.md', content, agentsMd.revision);
       setAgentsMd({ text: FileTextDraft.from(content), revision });
+      reloadTools();
       setErr(null);
       await reloadMeta().catch(e => setErr(e.message));
     } catch (e: unknown) {
