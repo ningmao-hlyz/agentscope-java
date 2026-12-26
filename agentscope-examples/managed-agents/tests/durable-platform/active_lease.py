@@ -29,7 +29,8 @@ def _live_lease(fx, run_id):
                floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint
         FROM {}.durable_records WHERE payload::jsonb #>> '{{execution,head,id}}' = %s
     """).format(psycopg.sql.Identifier(fx.schema))
-    with psycopg.connect(fx.dsn) as db:
+    with psycopg.connect(fx.dsn, connect_timeout=5) as db:
+        db.execute("SET LOCAL statement_timeout = '5s'")
         rows = db.execute(query, (run_id,)).fetchall()
     assert len(rows) == 1, (run_id, len(rows))
     head, now = rows[0]
