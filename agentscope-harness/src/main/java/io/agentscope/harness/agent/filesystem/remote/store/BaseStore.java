@@ -87,6 +87,21 @@ public interface BaseStore {
     }
 
     /**
+     * Applies an ordinary filesystem move: write the destinations, then retire the supplied
+     * source keys. The default retains the individual store operations and their failure semantics.
+     * A transactional store may return false if it cannot retain every exact destination key;
+     * in that case it must leave the move unapplied.
+     */
+    default boolean moveMany(
+            List<String> namespace,
+            Map<String, Map<String, Object>> targets,
+            List<String> obsoleteKeys) {
+        putMany(namespace, targets);
+        obsoleteKeys.forEach(key -> delete(namespace, key));
+        return true;
+    }
+
+    /**
      * Conditional update: stores the item only when the current stored version matches
      * {@code expectedVersion}.
      *

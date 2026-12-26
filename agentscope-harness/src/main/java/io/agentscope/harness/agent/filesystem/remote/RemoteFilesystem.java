@@ -878,15 +878,18 @@ public class RemoteFilesystem implements AbstractFilesystem, GrepListing.Source 
             if (validateAddresses) store.validateAddress(ns, targetKey);
             targets.put(targetKey, source.getValue().value());
         }
-        store.putMany(ns, targets);
-        // Remove both source aliases, but keep any keys now used by the destination.
+        // Retire both source aliases, but keep any keys now used by the destination.
+        List<String> obsoleteKeys = new ArrayList<>();
         for (StoreItem item : items) {
             String sourceKey = store.normalizesKeys() ? canonicalKey(item.key()) : item.key();
             if (!targets.containsKey(sourceKey)) {
-                store.delete(ns, item.key());
+                obsoleteKeys.add(item.key());
             }
         }
-        return WriteResult.ok(toPath);
+        return store.moveMany(ns, targets, obsoleteKeys)
+                ? WriteResult.ok(toPath)
+                : WriteResult.fail(
+                        "Store cannot preserve the exact destination keys for: " + toPath);
     }
 
     // ==================== Internal helpers ====================

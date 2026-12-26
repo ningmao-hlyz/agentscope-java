@@ -30,9 +30,11 @@ import java.sql.SQLException;
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Predicate;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -136,14 +138,63 @@ public class JdbcStore implements BaseStore {
             write(
                     true,
                     c -> {
-                        for (var entry : values.entrySet()) {
-                            executeUpdate(c, upsert(nsPath, entry.getKey(), entry.getValue()));
-                        }
+                        putMany(c, nsPath, values);
                         return null;
                     });
         } catch (SQLException e) {
             throw new IllegalStateException("JdbcStore putMany failed", e);
         }
+    }
+
+    private void putMany(Connection c, String nsPath, Map<String, Map<String, Object>> values)
+            throws SQLException {
+        for (var entry : values.entrySet()) {
+            executeUpdate(c, upsert(nsPath, entry.getKey(), entry.getValue()));
+        }
+    }
+
+    @Override
+    public boolean moveMany(
+            List<String> namespace,
+            Map<String, Map<String, Object>> targets,
+            List<String> obsoleteKeys) {
+        String nsPath = namespacePath(namespace);
+        try {
+            return write(
+                    true,
+                    c -> {
+                        putMany(c, nsPath, targets);
+                        for (String key : obsoleteKeys) {
+                            validateKey(key);
+                            executeUpdate(c, dialect.storeDelete(nsPath, key));
+                        }
+                        return containsExactKeys(c, nsPath, new ArrayList<>(targets.keySet()));
+                    },
+                    moved -> moved);
+        } catch (SQLException e) {
+            throw new IllegalStateException("JdbcStore move failed", e);
+        }
+    }
+
+    // Point reads echo the request key, even if the column collation matched another spelling.
+    private boolean containsExactKeys(Connection c, String nsPath, List<String> keys)
+            throws SQLException {
+        for (var batch : KeyBatches.of(keys)) {
+            var missing = new HashSet<>(batch);
+            var sql = dialect.storeSelectStoredKeys(nsPath, batch);
+            try (var ps = c.prepareStatement(sql.sql())) {
+                bindParams(ps, sql.params());
+                try (var rows = ps.executeQuery()) {
+                    while (rows.next()) {
+                        missing.remove(dialect.storeListedKey(rows));
+                    }
+                }
+            }
+            if (!missing.isEmpty()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override
@@ -322,6 +373,12 @@ public class JdbcStore implements BaseStore {
     }
 
     private <T> T write(boolean multipleStatements, SqlWrite<T> operation) throws SQLException {
+        return write(multipleStatements, operation, result -> true);
+    }
+
+    private <T> T write(
+            boolean multipleStatements, SqlWrite<T> operation, Predicate<T> shouldCommit)
+            throws SQLException {
         try (Connection c = dataSource.getConnection()) {
             boolean autoCommit = c.getAutoCommit();
             if (autoCommit && !multipleStatements) {
@@ -333,7 +390,11 @@ public class JdbcStore implements BaseStore {
             T result;
             try {
                 result = operation.execute(c);
-                c.commit();
+                if (shouldCommit.test(result)) {
+                    c.commit();
+                } else {
+                    c.rollback();
+                }
             } catch (SQLException | RuntimeException | Error failure) {
                 try {
                     c.rollback();
