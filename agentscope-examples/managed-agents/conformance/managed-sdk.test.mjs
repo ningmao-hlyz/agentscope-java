@@ -147,6 +147,29 @@ test("a pending confirmation is answered only by a live response for its turn an
   assert.deepEqual(await pending(), ["decision", "second"]);
   wire.snapshot.projection.signals.retry = { ...signal, signalId: "retry", status: "applied" };
   assert.deepEqual(await pending(), ["second"]);
+  wire.snapshot.projection.signals.other = {
+    ...signal, signalId: "other", key: interactions.second.key, status: "accepted",
+  };
+  assert.deepEqual(await pending(), []);
+});
+
+test("approval matching preserves the boundary between the turn ID and the signal key", async (t) => {
+  const wire = view();
+  const { interactions } = wire.snapshot.projection;
+  const first = interactions.prompt;
+  // Joining either pair with a colon would produce the same string.
+  first.key = "interaction:a:interaction:b";
+  const second = { ...first, id: "second", turnId: "turn:interaction:a", key: "interaction:b" };
+  interactions.second = second;
+  wire.snapshot.runs.push({ ...wire.snapshot.runs[0], runId: second.turnId, thread: { threadId: "other" } });
+  const signal = { turnId: first.turnId, key: first.key, status: "accepted" };
+  wire.snapshot.projection.signals = { answer: signal };
+  t.mock.method(globalThis, "fetch", async () => Response.json(wire));
+  const pending = async () => (await session.snapshot()).interactions.map(i => i.interactionId);
+  assert.deepEqual(await pending(), ["second"]);
+  signal.status = "withdrawn";
+  wire.snapshot.projection.signals.next = { turnId: second.turnId, key: second.key, status: "accepted" };
+  assert.deepEqual(await pending(), ["decision"]);
 });
 
 test("incomplete legacy signal data leaves a pending confirmation available", async (t) => {

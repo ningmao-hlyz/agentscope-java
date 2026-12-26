@@ -216,9 +216,13 @@ export function projectSession(
   const { cursor, sequence } = view.snapshot;
   const p = view.snapshot.projection ?? {};
   const runs = view.snapshot.runs ?? [];
-  const responses = Object.values(p.signals ?? {}).filter(
-    (s) => s.turnId && s.key && (s.status === "accepted" || s.status === "applied"),
-  );
+  const answeredKeysByTurn = new Map<string, Set<string>>();
+  for (const { turnId, key, status } of Object.values(p.signals ?? {})) {
+    if (!turnId || !key || (status !== "accepted" && status !== "applied")) continue;
+    const keys = answeredKeysByTurn.get(turnId);
+    if (keys) keys.add(key);
+    else answeredKeysByTurn.set(turnId, new Set([key]));
+  }
   const canRespond = view.role == null
     ? !view.collaborative
     : view.role === "owner" || view.role === "approver";
@@ -228,7 +232,7 @@ export function projectSession(
         i.kind === "confirmation" &&
         i.status === "pending" &&
         !i.automatic &&
-        !responses.some((s) => s.turnId === i.turnId && s.key === i.key),
+        !answeredKeysByTurn.get(i.turnId)?.has(i.key),
     )
     .map((i) => ({
       interactionId: String(i.id),
