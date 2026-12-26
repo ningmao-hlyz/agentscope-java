@@ -356,14 +356,6 @@ class ReplicaFixture:
  def start_hands(self):
   return start('tool-worker', hands, upstream=f'http://127.0.0.1:{hands_route}')
 
- def probe_hands(self, session_key):
-  payload = {'version': '1', 'operation': 'sandbox-settled', 'payload': {'session': session_key}}
-  req = urllib.request.Request(f'http://127.0.0.1:{hands_route}/internal/durable/platform',
-                               data=json.dumps(payload).encode(), headers={'Content-Type': 'application/json',
-                               'X-Managed-Agents-Runtime-Token': base['MANAGED_AGENTS_HANDS_TOKEN']})
-  with urllib.request.urlopen(req, timeout=5) as response:
-   assert response.status == 200 and isinstance(json.load(response)['result']['settled'], bool)
-
  def check_foreign_session(self, session):
   try:
    self.call(session.path, bearer=jwt('other'))

@@ -88,10 +88,9 @@ def run(fx, *, restart_hands=False, drain=False):
         check_waiting()
         expected_next, = [e for e in session.events() if int(e['sequence']) == int(last['sequence']) + 1]
         if drain:
-            fx.probe_hands(last['session'])
             ready = fx.route_states('UP', 'UP')
-            assert all(r['replica-a']['connections'] > 0 and r['replica-b']['connections'] == 0
-                       for r in ready.values()), ready
+            assert ready['public']['replica-a']['connections'] > 0, ready
+            assert all(route['replica-b']['connections'] == 0 for route in ready.values()), ready
         print(json.dumps({'stage': 'waiting-before-crash', 'runId': run_id, 'executionId': execution_id,
                           'lastCursorOnA': last['cursor'], 'lastSequenceOnA': last['sequence'],
                           'gatewayPort': fx.gateway, 'replicaA': fx.a.pid, 'replicaB': b.pid}), flush=True)
@@ -102,11 +101,8 @@ def run(fx, *, restart_hands=False, drain=False):
         assert first == expected_next and int(first['sequence']) == int(last['sequence']) + 1, first
         check_waiting()
         if drain:
-            states = fx.route_states('DOWN', 'UP')
-            fx.probe_hands(last['session'])
-            routed = fx.route_states('DOWN', 'UP')
-            assert routed['public']['replica-b']['connections'] > 0, routed
-            assert routed['hands']['replica-b']['connections'] > states['hands']['replica-b']['connections'], routed
+            before_worker = fx.route_states('DOWN', 'UP')
+            assert before_worker['public']['replica-b']['connections'] > 0, before_worker
             assert not effects(), effects()
             final = fx.start_hands()
             effect, = wait_for(effects, 'Hands side effect on the surviving route')
@@ -161,5 +157,12 @@ def run(fx, *, restart_hands=False, drain=False):
                 'lastSequenceOnA': last['sequence'], 'resumedSequence': first['sequence'],
                 'terminalSequence': previous, 'executions': 1}
     if drain:
-        evidence.update(ready=ready, routed=routed)
+        # Only the real Worker uses this listener. HAProxy's health checks are
+        # separate from its cumulative backend session counter (stot).
+        routed = fx.route_states('DOWN', 'UP')
+        before = before_worker['hands']['replica-b']['connections']
+        after = routed['hands']['replica-b']['connections']
+        assert after > before, f'No Hands connection to B from Worker {final.pid}: {before} -> {after}'
+        evidence.update(ready=ready, routed=routed, handsWorkerConnectionsOnB={
+            'workerPid': final.pid, 'beforeStart': before, 'afterRun': after, 'delta': after - before})
     return evidence
