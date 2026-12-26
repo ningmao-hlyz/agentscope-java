@@ -210,39 +210,41 @@ function notePosition(sequence: unknown): bigint | number {
   return 0;
 }
 
+export function unansweredConfirmations(projection: ManagedView["snapshot"]["projection"]) {
+  const answeredKeysByTurn = new Map<string, Set<string>>();
+  for (const { turnId, key, status } of Object.values(projection.signals ?? {})) {
+    if (!turnId || !key || (status !== "accepted" && status !== "applied")) continue;
+    const keys = answeredKeysByTurn.get(turnId);
+    if (keys) keys.add(key);
+    else answeredKeysByTurn.set(turnId, new Set([key]));
+  }
+  return Object.values(projection.interactions ?? {}).filter(
+    (i) =>
+      i.kind === "confirmation" &&
+      i.status === "pending" &&
+      !i.automatic &&
+      !answeredKeysByTurn.get(i.turnId)?.has(i.key),
+  );
+}
+
 export function projectSession(
   view: Omit<ManagedView, "tenant" | "namespace">,
 ) {
   const { cursor, sequence } = view.snapshot;
   const p = view.snapshot.projection ?? {};
   const runs = view.snapshot.runs ?? [];
-  const answeredKeysByTurn = new Map<string, Set<string>>();
-  for (const { turnId, key, status } of Object.values(p.signals ?? {})) {
-    if (!turnId || !key || (status !== "accepted" && status !== "applied")) continue;
-    const keys = answeredKeysByTurn.get(turnId);
-    if (keys) keys.add(key);
-    else answeredKeysByTurn.set(turnId, new Set([key]));
-  }
   const canRespond = view.role == null
     ? !view.collaborative
     : view.role === "owner" || view.role === "approver";
-  const interactions = Object.values(p.interactions ?? {})
-    .filter(
-      (i) =>
-        i.kind === "confirmation" &&
-        i.status === "pending" &&
-        !i.automatic &&
-        !answeredKeysByTurn.get(i.turnId)?.has(i.key),
-    )
-    .map((i) => ({
-      interactionId: String(i.id),
-      turnId: String(i.turnId ?? i.runId),
-      executionId: String(i.requestId),
-      name: String(i.call?.name ?? "tool"),
-      args: i.call?.arguments ?? {},
-      status: "approval",
-      canRespond,
-    }));
+  const interactions = unansweredConfirmations(p).map((i) => ({
+    interactionId: String(i.id),
+    turnId: String(i.turnId ?? i.runId),
+    executionId: String(i.requestId),
+    name: String(i.call?.name ?? "tool"),
+    args: i.call?.arguments ?? {},
+    status: "approval",
+    canRespond,
+  }));
   const tools = Object.values(p.tools ?? {}).map((t) => ({
     turnId: String(t.turnId ?? t.runId),
     executionId: String(t.data.callId ?? t.data.executionId),

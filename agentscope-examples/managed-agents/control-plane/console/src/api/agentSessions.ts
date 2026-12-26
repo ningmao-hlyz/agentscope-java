@@ -1,3 +1,4 @@
+import { unansweredConfirmations } from '@agentscope-ai/managed-agents-sdk';
 import { authHeaders, readApiError } from './http';
 import { managedRequest, managedSessionCreateBody, normalizeManagedSession, type ManagedSession, type ManagedSessionWire, type CreateManagedSessionRequest } from './managedSessions';
 
@@ -129,7 +130,7 @@ export const getAgentSessionSnapshot = async (session: string, signal?: AbortSig
       content: [{ type: 'text', text: message.text }], status: message.complete ? 'completed' : 'in_progress' },
   }));
   for (const run of wire.snapshot.runs) snapshot.turns.push(event('turn.' + status(run.status), { turn_id: run.runId, status: status(run.status) }));
-  for (const interaction of Object.values(projection.interactions ?? {})) if (interaction.status === 'pending' && interaction.kind === 'confirmation' && !interaction.automatic)
+  for (const interaction of unansweredConfirmations(projection))
     snapshot.required_actions.push(event('required_action.created', { ...interaction, turn_id: interaction.turnId ?? interaction.runId, request_id: interaction.id, tool_call: interaction.call }));
   for (const value of Object.values(projection.tools ?? {})) {
     const data = obj(value.data);
