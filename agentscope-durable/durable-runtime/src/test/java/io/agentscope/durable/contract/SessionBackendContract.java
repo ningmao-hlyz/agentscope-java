@@ -115,6 +115,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -135,6 +136,8 @@ public abstract class SessionBackendContract {
     private final SessionKey key = new SessionKey("tenant", "session");
     private final AtomicLong clock = new AtomicLong(1000);
     private final AtomicInteger toolProjectionReads = new AtomicInteger();
+    private final AtomicInteger resourceKeyPages = new AtomicInteger();
+    private final AtomicInteger resourcePartRows = new AtomicInteger();
     private RecordStore store;
     private SessionBackend backend;
 
@@ -180,6 +183,8 @@ public abstract class SessionBackendContract {
                                             public JsonNode get(String part) {
                                                 if (part.startsWith("tool-view:"))
                                                     toolProjectionReads.incrementAndGet();
+                                                if (part.contains(":resource:"))
+                                                    resourcePartRows.incrementAndGet();
                                                 return tx.get(part);
                                             }
 
@@ -193,12 +198,16 @@ public abstract class SessionBackendContract {
 
                                             public List<String> keys(
                                                     String prefix, String after, int limit) {
+                                                if (prefix.contains(":resource:"))
+                                                    resourceKeyPages.incrementAndGet();
                                                 return tx.keys(prefix, after, limit);
                                             }
 
                                             public List<Part> parts(
                                                     String prefix, String after, int limit) {
                                                 var page = tx.parts(prefix, after, limit);
+                                                if (prefix.contains(":resource:"))
+                                                    resourcePartRows.addAndGet(page.size());
                                                 if (prefix.equals("tool-view:"))
                                                     toolProjectionReads.addAndGet(page.size());
                                                 return page;
@@ -2507,6 +2516,67 @@ public abstract class SessionBackendContract {
                                 turn.turnId(),
                                 applied.id(),
                                 "too-late"));
+    }
+
+    @Test
+    protected void sparseResourceSearchStopsAtTheFirstShortKeyPage() {
+        submit();
+        var lease = claim();
+        for (int offset : List.of(1001, 1_000_000)) {
+            var search =
+                    new SessionResources.Request(
+                            null, Operation.SEARCH, List.of("empty"), null, null, 0, 1, offset);
+            assertEquals(DurableJson.value(List.of()), backend.resource(lease, search));
+        }
+        assertEquals(2, resourceKeyPages.get());
+        assertEquals(0, resourcePartRows.get());
+    }
+
+    @Test
+    protected void resourceSearchSkipsAcrossKeyPagesAndReadsOnlyTheRequestedValues() {
+        submit();
+        var lease = claim();
+        var namespace = List.of("workspace");
+        var entries = new TreeMap<String, SessionResources.Value>();
+        for (int i = 0; i < 1004; i++) {
+            String key = "note-" + i;
+            entries.put(
+                    DurableJson.hash(key),
+                    new SessionResources.Value(namespace, key, DurableJson.value(Map.of()), i + 1));
+        }
+        // Seed the live index in one transaction so the boundary test stays cheap over HTTP too.
+        String prefix =
+                "thread-data:"
+                        + DurableJson.hash(lease.thread().threadId())
+                        + ":resource:"
+                        + DurableJson.hash(namespace)
+                        + ":";
+        store.transaction(
+                lease.thread().storageKey(),
+                tx -> {
+                    entries.forEach(
+                            (key, value) -> {
+                                var row = (ObjectNode) DurableJson.value(value);
+                                row.set(
+                                        "value",
+                                        DurableJson.value(
+                                                new TransactionalSessionBackend.StoredContent(
+                                                        value.value(), null)));
+                                tx.put(prefix + key, row);
+                            });
+                    return null;
+                });
+
+        var search =
+                new SessionResources.Request(
+                        null, Operation.SEARCH, namespace, null, null, 0, 2, 1001);
+        var expected = entries.values().stream().skip(1001).limit(2).toList();
+        var result =
+                DurableJson.convert(
+                        backend.resource(lease, search), SessionResources.Value[].class);
+        assertEquals(expected, List.of(result));
+        assertEquals(2, resourceKeyPages.get());
+        assertEquals(2, resourcePartRows.get());
     }
 
     @Test

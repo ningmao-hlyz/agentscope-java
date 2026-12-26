@@ -4135,11 +4135,13 @@ public final class TransactionalSessionBackend implements SessionBackend {
                                 if (request.limit() == 0) return DurableJson.value(List.of());
                                 String prefix = resourcePrefix(request.namespace());
                                 String after = null;
-                                if (request.offset() > 0) {
-                                    var skipped = s.threadTx.keys(prefix, null, request.offset());
-                                    if (skipped.size() < request.offset())
-                                        return DurableJson.value(List.of());
-                                    after = skipped.get(skipped.size() - 1);
+                                int remaining = request.offset();
+                                while (remaining > 0) {
+                                    int count = Math.min(remaining, 1000);
+                                    var skipped = s.threadTx.keys(prefix, after, count);
+                                    if (skipped.size() < count) return DurableJson.value(List.of());
+                                    after = skipped.get(count - 1);
+                                    remaining -= count;
                                 }
                                 return DurableJson.value(
                                         s.threadTx.parts(prefix, after, request.limit()).stream()
