@@ -51,6 +51,8 @@ import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
@@ -169,6 +171,78 @@ class WorkspaceNamespaceSnapshotTest {
             assertEquals(
                     base.position() + 1,
                     context.resourceSnapshot(null, WORKSPACE).version().position());
+        }
+    }
+
+    @Test
+    void finalizationReturnsAndSharesCasReceiptsWithObjectStorageOffline() throws Exception {
+        var records = JdbcRecordStore.sqlite(directory.resolve("offline-cas.db"));
+        var objects = mock(ObjectStore.class, delegatesTo(new RecordObjectStore(records)));
+        try (var backend = new TransactionalSessionBackend(records, objects)) {
+            var context = start(backend);
+            var store = new DurableWorkspaceStore(context);
+            var writer = new DurableWorkspaceStore(context);
+            store.put(WORKSPACE, "large", Map.of("content", BODY));
+            var base = store.beginFinalization(null);
+            doThrow(new DurableException(DurableException.Code.UNAVAILABLE, "object offline"))
+                    .when(objects)
+                    .read(any());
+
+            var ack = Map.<String, Object>of("text", "ack");
+            long version = store.putIfVersion("finish", WORKSPACE, "note", ack, 0);
+            assertEquals(base.position() + 1, version);
+            writer.put(WORKSPACE, "note", Map.of("text", "later"));
+            var pinned =
+                    CompletableFuture.supplyAsync(() -> store.get(WORKSPACE, "note"))
+                            .get(10, TimeUnit.SECONDS);
+            assertEquals(ack, pinned.value());
+            assertEquals(version, pinned.version());
+            store.endFinalization();
+
+            store.beginFinalization(base);
+            assertEquals(version, store.putIfVersion("finish", WORKSPACE, "note", ack, 0));
+            assertEquals(List.of(pinned), store.getMany(WORKSPACE, List.of("note")));
+            verify(objects, never()).read(any());
+            assertEquals(
+                    DurableException.Code.UNAVAILABLE,
+                    assertThrows(DurableException.class, () -> store.get(WORKSPACE, "large"))
+                            .code());
+            store.endFinalization();
+            assertEquals(version + 1, store.get(WORKSPACE, "note").version());
+        }
+    }
+
+    @Test
+    void namespaceLoadMergesEarlierWritesAndDeletionsWithThePinnedBase() {
+        var records = JdbcRecordStore.sqlite(directory.resolve("merge.db"));
+        var objects = mock(ObjectStore.class, delegatesTo(new RecordObjectStore(records)));
+        try (var backend = new TransactionalSessionBackend(records, objects)) {
+            var context = start(backend);
+            var store = new DurableWorkspaceStore(context);
+            var writer = new DurableWorkspaceStore(context);
+            var original = Map.<String, Object>of("text", "before");
+            var updated = Map.<String, Object>of("text", "after");
+            store.put(WORKSPACE, "large", Map.of("content", BODY));
+            for (String key : List.of("edited", "deleted", "history")) {
+                store.put(WORKSPACE, key, original);
+            }
+
+            store.readSnapshotByNamespace(
+                    () -> {
+                        writer.put(WORKSPACE, "history", updated);
+                        store.put(WORKSPACE, "edited", updated);
+                        store.delete(WORKSPACE, "deleted");
+                        assertNull(store.get(WORKSPACE, "deleted"));
+                        verify(objects, never()).read(any());
+
+                        assertEquals(3, store.search(WORKSPACE, 10, 0).size());
+                        assertEquals(original, store.get(WORKSPACE, "history").value());
+                        assertEquals(updated, store.get(WORKSPACE, "edited").value());
+                        assertNull(store.get(WORKSPACE, "deleted"));
+                        return null;
+                    });
+            verify(objects).read(any());
+            assertEquals(updated, writer.get(WORKSPACE, "history").value());
         }
     }
 
