@@ -186,7 +186,7 @@ defaults
 listen {name}
  bind 127.0.0.1:{port}
  {check}
- default-server inter 250ms fall 2 rise 2 init-state fully-down
+ default-server inter 250ms fall 2 rise 2
  server replica-a 127.0.0.1:{primary} check
  server replica-b 127.0.0.1:{standby} check backup
 ''')
