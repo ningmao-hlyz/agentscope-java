@@ -292,21 +292,48 @@ test('retries the same approval after reopening its session without changing the
 
 test('a fresh decision can answer the same interaction after an accepted response is withdrawn', async ({ page }) => {
   const { open } = await openApprovalHistory(page);
-  const keys: string[] = [];
-  // A paused turn accepts the answer. Another client withdraws it before resume,
-  // so the next snapshot presents the same interaction to the approver again.
+  const runId = 'turn-export', interactionId = 'confirm-export', key = 'interaction:native';
+  const signals: Record<string, { turnId: string; key: string; signalId: string; status: string }> = {};
+  const requests: string[] = [];
+  let sequence = 1;
+  await page.route(url => url.pathname === '/v1/sessions/export', route => route.fulfill({ json: {
+    id: 'export', tenant: 'default', namespace: 'default', lifecycle: 'active',
+    agentId: 'worker', metadata: { title: 'Export summary' }, resource: { agentVersion: 1 },
+    snapshot: { session: { sessionId: 'export' }, cursor: 'cursor-' + sequence, sequence: String(sequence),
+      runs: [{ runId, thread: { threadId: 'main' }, status: 'PAUSED' }],
+      projection: { signals, interactions: { [interactionId]: {
+        id: interactionId, turnId: runId, requestId: 'native', key, kind: 'confirmation',
+        status: 'pending', call: { name: 'export_summary' },
+      } } },
+    },
+  } }));
   await page.route('**/v1/sessions/export/requests', route => {
-    if (route.request().postDataJSON().operation !== 'respond') return route.fallback();
-    keys.push(route.request().headers()['idempotency-key']);
-    return route.fulfill({ status: 202, json: { runId: 'turn-export' } });
+    const body = route.request().postDataJSON();
+    if (body.operation !== 'respond') return route.fallback();
+    expect(body.payload).toEqual({ runId, interactionId, response: false });
+    const signalId = route.request().headers()['idempotency-key'];
+    requests.push(signalId);
+    signals[signalId] = { turnId: runId, key, signalId, status: 'accepted' };
+    sequence++;
+    return route.fulfill({ status: 202, json: { runId } });
   });
   await open('Export summary');
   const deny = page.getByRole('button', { name: '拒绝', exact: true });
   await deny.click();
-  await expect(deny).toBeEnabled();
+  await expect(deny).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('article[data-turn="turn-export"]')).toBeVisible();
+  await expect(page.getByText('等待审批', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '允许一次' })).toHaveCount(0);
+  await expect(deny).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toBeTruthy();
+
+  signals[requests[0]].status = 'withdrawn';
+  sequence++;
   await page.reload();
   await expect(page.getByText('允许执行 export_summary 吗？')).toBeVisible();
   await deny.click();
-  await expect.poll(() => keys.length).toBe(2);
-  expect(keys[1]).not.toBe(keys[0]);
+  await expect.poll(() => requests.length).toBe(2);
+  expect(requests[1]).not.toBe(requests[0]);
 });
