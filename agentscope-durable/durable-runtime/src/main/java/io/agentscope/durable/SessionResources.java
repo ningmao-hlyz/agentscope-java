@@ -49,7 +49,7 @@ public final class SessionResources {
         }
 
         public Snapshot inNamespace(List<String> namespace) {
-            var scope = List.copyOf(namespace);
+            var scope = Request.checkedNamespace(namespace);
             return new Snapshot(
                     version,
                     values.stream().filter(value -> scope.equals(value.namespace())).toList());
