@@ -45,6 +45,8 @@ tools/managed-native.sh cli workspace revisions
 
 编辑自定义子 Agent 定义时，先通过 `GET /api/workspaces/{id}/subagents` 取得 `markdown` 原文和 `revision`。向 `PUT /api/workspaces/{id}/subagents/{name}` 提交含 `markdown` 和 `expectedRevision` 的 JSON。新建时使用 `createOnly: true`。响应会返回保存的原文与版本。删除已审阅的版本时，在同一路由调用 `DELETE` 并附上 `?expectedRevision=...`。若遇版本冲突，重新读取定义并核对他人的更改后再提交。
 
+草稿以 PostgreSQL 中的提交为准。若 API 返回 `draft committed; local mirror update failed`，请先通过 API 回读已提交的正文和版本，再决定是否重试。
+
 用发布结果中的版本号替换 `REVISION`。检查 Agent 的工具列表，在新会话中验证此次发布。回到原会话，已绑定的版本应保持不变。
 
 ```bash

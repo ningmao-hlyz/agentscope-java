@@ -45,6 +45,8 @@ The console saves tool and MCP connection edits against the workspace or Agent d
 
 For a custom subagent definition, read `GET /api/workspaces/{id}/subagents` and keep its `markdown` and `revision`. Save the edited Markdown with `PUT /api/workspaces/{id}/subagents/{name}` and a JSON body containing `markdown` and `expectedRevision`. Use `createOnly: true` for a new definition. The response contains the saved Markdown and its revision. To delete the version you reviewed, pass `?expectedRevision=...` to `DELETE` on the same route. If either edit conflicts, reload the definition and review the other change before retrying.
 
+PostgreSQL holds the committed draft. If the API reports `draft committed; local mirror update failed`, read the file through the API to check the committed content and revision before retrying.
+
 Replace `REVISION` with the published revision. Check the agent's tools and verify the release in a new session. Return to the previous session to see that its binding is unchanged.
 
 ```bash
