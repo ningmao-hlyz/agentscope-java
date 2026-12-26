@@ -528,3 +528,106 @@ for (const tab of ['子 Agent', '工作区']) {
     expect(errors).toEqual([]);
   });
 }
+
+test('both resource tabs keep distinct conflict backups for the same child until explicitly discarded', async ({ page }) => {
+  const { child, writes, dialog, editor, save, errors } = await rawChildFixture(page, '子 Agent', 'base\n');
+  const refresh = dialog.getByRole('button', { name: '刷新设置' });
+  const backups = dialog.getByRole('textbox', { name: '冲突前的草稿 · ' + rawChildPath, exact: true });
+  const first = '子 Agent 的草稿\n';
+  const second = '工作区的草稿\n';
+
+  async function conflictAndRefresh(text: typeof editor, button: typeof save, draft: string, revision: string) {
+    const expectedRevision = child.revision;
+    await expect(text).toHaveValue(child.markdown);
+    await text.fill(draft);
+    Object.assign(child, { revision, markdown: `服务端 ${revision}\n` });
+    await button.click();
+    await expect(dialog.getByRole('alert')).toContainText('Child changed');
+    expect(writes.at(-1)).toEqual({ expectedRevision, markdown: draft });
+    await refresh.click();
+    await expect(text).toHaveValue(child.markdown);
+  }
+
+  await conflictAndRefresh(editor, save, first, 'v2');
+  await expect(backups).toHaveValue(first);
+  await dialog.getByRole('button', { name: '工作区', exact: true }).click();
+  await dialog.getByLabel('工作区文件').selectOption(rawChildPath);
+  const file = dialog.getByLabel('文件内容');
+  const saveFile = dialog.getByRole('button', { name: '保存草稿' });
+  for (const revision of ['v3', 'v4']) {
+    await conflictAndRefresh(file, saveFile, second, revision);
+    await expect(backups).toHaveCount(2);
+  }
+
+  const merged = child.markdown + second;
+  await file.fill(merged);
+  await saveFile.click();
+  await expect(dialog.getByRole('status')).toContainText('已保存');
+  expect(writes.at(-1)).toEqual({ expectedRevision: 'v4', markdown: merged });
+  await expect(backups).toHaveCount(2);
+  const values = await backups.evaluateAll(nodes => nodes.map(node => (node as HTMLTextAreaElement).value));
+  expect([...values].sort()).toEqual([first, second].sort());
+  const discard = dialog.getByRole('button', { name: '移除草稿副本', exact: true });
+  await expect(discard).toHaveCount(2);
+  await discard.nth(values.indexOf(first)).click();
+  await expect(backups).toHaveCount(1);
+  await expect(backups).toHaveValue(second);
+  await expect(backups).not.toBeEditable();
+  await expect(file).toHaveValue(merged);
+  expect(writes).toHaveLength(4);
+  expect(errors).toEqual([]);
+});
+
+const mixedFile = '相同\r\n相同\n---\rx-custom: "01"\n---\r\n\n末行';
+const editedFile = '相同\r\n' + mixedFile + '！';
+
+async function editMixedFile(page: Page, label: string) {
+  const editor = page.getByRole('textbox', { name: label, exact: true });
+  await expect(editor).toHaveValue(mixedFile.replace(/\r\n?/g, '\n'));
+  await editor.press('Control+Home');
+  await page.keyboard.insertText('相同\n');
+  await editor.press('Control+End');
+  await page.keyboard.insertText('！');
+}
+
+test('ordinary workspace file notes.md preserves mixed line endings on save', async ({ page }) => {
+  const { errors } = await fixture(page, 'managed');
+  const file = 'notes.md';
+  const writes: unknown[] = [];
+  await page.route('**/api/workspaces/pack/file?path=notes.md', route =>
+    route.fulfill({ json: { path: file, content: mixedFile } }));
+  await page.route('**/api/workspaces/pack/file', route => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { path: file } });
+  });
+  const dialog = await openResourceEditor(page, [file]);
+  await dialog.getByLabel('工作区文件').selectOption(file);
+  await editMixedFile(page, '文件内容');
+  await dialog.getByRole('button', { name: '保存草稿' }).click();
+  await expect(dialog.getByRole('status')).toContainText('已保存到工作区草稿');
+  expect(writes).toEqual([{ path: file, content: editedFile }]);
+  expect(errors).toEqual([]);
+});
+
+test('private draft WorkspaceEditor preserves mixed line endings in subagents/review.md', async ({ page }) => {
+  const { errors, saves } = await fixture(page, 'managed', true, false);
+  await page.route('**/api/agents/worker/workspace/files?recursive=true', route => route.fulfill({ json: [
+    { name: 'subagents', path: 'subagents', type: 'dir', children: [{ name: 'review.md', path: rawChildPath, type: 'file' }] },
+  ] }));
+  const writes: unknown[] = [];
+  await page.route('**/api/agents/worker/workspace/file?path=' + encodeURIComponent(rawChildPath), route => {
+    if (route.request().method() === 'GET') return route.fulfill({ contentType: 'text/plain', body: mixedFile });
+    if (route.request().method() !== 'PUT') return route.fallback();
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
+  await page.goto('/agent-center/agents/worker/definition/workspace?tenant=default&namespace=personal');
+  await page.getByRole('button', { name: 'Private definition draft' }).click();
+  await page.getByTitle(rawChildPath, { exact: true }).click();
+  await editMixedFile(page, 'Definition file content');
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect.poll(() => writes).toEqual([{ content: editedFile }]);
+  expect(saves).toEqual([]);
+  expect(errors).toEqual([]);
+});
