@@ -1,0 +1,78 @@
+name: Durable PostgreSQL receipts
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/durable-postgres-receipts.yml'
+      - '.mvn/**'
+      - 'pom.xml'
+      - 'agentscope-dependencies-bom/pom.xml'
+      - 'agentscope-distribution/agentscope-bom/pom.xml'
+      - 'agentscope-durable/pom.xml'
+      - 'agentscope-durable/protocol/**'
+      - 'agentscope-durable/durable-runtime/**'
+      - 'agentscope-durable/durable-adapters/durable-adapter-harness-agentscope/**/DurableWorkspaceStore*.java'
+      - 'agentscope-extensions/pom.xml'
+      - 'agentscope-extensions/agentscope-extensions-durable-jdbc/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  receipts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: durable_ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - '127.0.0.1::5432'
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d durable_ci"
+          --health-interval 2s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Run and verify the PostgreSQL receipt tests
+        env:
+          DURABLE_TEST_JDBC_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/durable_ci?user=postgres
+        run: |
+          mvn -B -ntp -T1 -pl :agentscope-extensions-durable-jdbc -am clean test \
+            '-Dtest=BackendAssemblyTest#largeCas*' -Djacoco.skip=true \
+            "-Ddurable.test.jdbcUrl=$DURABLE_TEST_JDBC_URL"
+
+          # The reactor permits empty test selections and this fixture defaults to SQLite.
+          python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          reports = Path("agentscope-extensions/agentscope-extensions-durable-jdbc/target/surefire-reports")
+          suite = ET.parse(reports / "TEST-io.agentscope.extensions.durable.jdbc.BackendAssemblyTest.xml")
+          jdbc = suite.find("properties/property[@name='durable.test.jdbcUrl']")
+          if jdbc is None or jdbc.get("value") != os.environ["DURABLE_TEST_JDBC_URL"]:
+              raise SystemExit("The receipt tests did not receive the PostgreSQL JDBC URL")
+          required = {
+              "largeCasReplaysItsReceiptWhileObjectStorageIsUnavailable",
+              "largeCasRechecksTheVersionAfterUploadingOutsideTheTransaction",
+          }
+          cases = suite.findall("testcase")
+          for case in cases:
+              if any(case.find(tag) is not None for tag in ("skipped", "error", "failure")):
+                  raise SystemExit(f"Receipt test did not pass: {case.get('name')}")
+          if missing := required - {case.get("name") for case in cases}:
+              raise SystemExit("Missing receipt tests: " + ", ".join(sorted(missing)))
+          PY
