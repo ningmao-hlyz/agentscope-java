@@ -108,9 +108,14 @@ func freezeManagedWorkspaceChildren(resolved gin.H) error {
 		}
 		delete(spec, "multiagent")
 		child["session"].(map[string]any)["agentOverridesJson"] = nil
+		// Legacy tools inherit when the child omits tools. Durable file access
+		// requires both a parent configuration and an explicit child grant.
+		grants := []string{}
 		if config.Tools != nil {
-			child["toolNames"] = *config.Tools
+			grants = *config.Tools
+			child["toolNames"] = grants
 		}
+		normalizeWorkspaceFileTools(spec, grants)
 		children[name] = child
 	}
 	if len(children) > 64 {

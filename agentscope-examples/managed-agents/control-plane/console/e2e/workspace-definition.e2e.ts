@@ -15,13 +15,16 @@
  */
 
 import { test, expect, type Page } from '@playwright/test';
+import type { AgentToolset } from '../src/api/agents';
 
-async function fixture(page: Page, kind = 'hosted-runtime', edit = true, linked = true, overrides: string[] = []) {
+const multiagent = { type: 'multiagent', agents: [{ type: 'agent', id: 'reviewer', version: 4 }] };
+
+async function fixture(page: Page, kind = 'hosted-runtime', edit = true, linked = true, overrides: string[] = [], tools: AgentToolset[] = []) {
   const token = `test.${Buffer.from(JSON.stringify({ sub: 'alice', username: 'alice', roles: ['user'] })).toString('base64url')}.test`;
   await page.addInitScript(t => localStorage.setItem('managed_agents_token', t), token);
   const catalog = { id: 'worker', agentKey: 'worker', displayName: 'Review agent', tenant: 'default', namespace: 'personal', ownerRef: 'alice', ownerType: 'user', status: 'active', version: 1 };
   const bindings = [{ id: 'binding', agentId: 'worker', kind, enabled: true, priority: 100, configuration: {} }];
-  let definition: Record<string, any> = { id: 'worker', name: 'Review agent', version: 1, tools: [], mcpServers: [], skills: [{ name: 'review' }], workspaceId: 'pack', workspaceBinding: { version: 1, digest: 'old', overrides: [], instructions: 'Be concise' }, definitionDigest: 'agent-digest', system: 'Published one\nBe concise' };
+  let definition: Record<string, any> = { id: 'worker', name: 'Review agent', version: 1, tools, multiagent, mcpServers: [], skills: [{ name: 'review' }], workspaceId: 'pack', workspaceBinding: { version: 1, digest: 'old', overrides: [], instructions: 'Be concise' }, definitionDigest: 'agent-digest', system: 'Published one\nBe concise' };
   if (!linked) { definition.workspaceId = ''; definition.workspaceBinding = null; }
   else definition.workspaceBinding.overrides = overrides;
   let draft = 'Private draft';
@@ -37,11 +40,20 @@ async function fixture(page: Page, kind = 'hosted-runtime', edit = true, linked 
     if (path === '/api/v1/me/scope') return json({ tenant: 'default', namespace: 'personal', mode: 'multi', selectorVisible: true, namespaces: [{ tenant: 'default', name: 'personal', displayName: 'Personal', kind: 'personal', owner: 'alice', roles: edit ? ['admin', 'developer', 'member'] : ['member'] }] });
     if (path === '/api/v1/me/preferences') return json({ preferences: {} });
     if (path === '/api/v1/agents/worker') return json({ agent: catalog });
-    if (path.endsWith('/tools/catalog/builtins')) return json([{ id: 'web_search', description: 'Search the web' }]);
+    if (path.endsWith('/tools/catalog/builtins')) return json([
+      { id: 'web_search', description: 'Search the web' },
+      { id: 'workspace_read_file', requiresExplicitEnable: true },
+      { id: 'workspace_write_file', requiresExplicitEnable: true },
+    ]);
     if (path.endsWith('/tools/catalog/mcp-servers')) return json([]);
     if (path.endsWith('/bindings')) return json({ items: bindings });
     if (path.endsWith('/definition')) {
-      if (req.method() === 'PATCH') { saves.push(req.postDataJSON()); definition = { ...definition, ...req.postDataJSON(), version: definition.version + 1 }; }
+      if (req.method() === 'PATCH') {
+        const patch = req.postDataJSON();
+        if (patch.version !== definition.version) return route.fulfill({ status: 409, json: { error: 'Version conflict' } });
+        saves.push(patch);
+        definition = { id: 'worker', ...patch, version: definition.version + 1 };
+      }
       return json({ agent: catalog, definition });
     }
     if (path.endsWith('/workspace-capabilities')) return json({ bindings: [{ bindingId: 'binding', kind, runtime: kind === 'hosted-runtime' ? 'Codex' : 'External application', status: kind === 'hosted-runtime' ? 'provider-adapted' : 'application-managed', capabilities: [{ name: 'instructions', mode: 'native', requested: true, supported: true }, { name: 'subagents', mode: 'unsupported', requested: true, supported: false }] }], applications: [] });
@@ -75,6 +87,129 @@ test('Hosted Agent pins published files and explicitly updates revision and skil
   expect(state.saves[0].skills).toEqual([]);
   await expect(page.getByText('Published two', { exact: true })).toBeVisible();
   await page.screenshot({ path: '/tmp/managed-agents-workspace-definition.png', fullPage: true });
+  expect(state.errors).toEqual([]);
+});
+
+test('Managed file tools require independent opt-ins in the Agent definition', async ({ page }) => {
+  const state = await fixture(page, 'managed', true, false);
+  await page.goto('/agent-center/agents/worker/definition/tools?tenant=default&namespace=personal');
+  await page.getByRole('button', { name: '+ Add / configure' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Configure tools' });
+  const read = dialog.getByRole('checkbox', { name: /workspace_read_file/ });
+  const write = dialog.getByRole('checkbox', { name: /workspace_write_file/ });
+  await expect(read).not.toBeChecked();
+  await expect(write).not.toBeChecked();
+  const save = dialog.getByRole('button', { name: 'Save' });
+  await read.check();
+  await read.uncheck();
+  await expect(save).toBeDisabled();
+  await read.check();
+  await save.click();
+  await expect.poll(() => state.saves.length).toBe(1);
+  expect(state.saves[0].tools[0].configs).toEqual([
+    { name: 'workspace_read_file', enabled: true },
+  ]);
+  await read.uncheck();
+  await write.check();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => state.saves.length).toBe(2);
+  expect(state.saves[1].tools[0].configs).toEqual([
+    { name: 'workspace_read_file', enabled: false },
+    { name: 'workspace_write_file', enabled: true },
+  ]);
+  expect(state.saves.map(s => s.version)).toEqual([1, 2]);
+  expect(state.saves.map(s => s.multiagent)).toEqual([multiagent, multiagent]);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Permission for workspace_write_file' }).selectOption('deny');
+  await expect(page.getByText('Denied', { exact: true })).toBeVisible();
+  expect(state.saves[2].version).toBe(3);
+  const row = page.getByText('workspace_write_file', { exact: true }).locator('../..');
+  await row.getByRole('button', { name: 'Disable' }).click();
+  await expect(page.getByText('workspace_write_file', { exact: true })).toHaveCount(0);
+  expect(state.saves[3]).toMatchObject({ version: 4, multiagent });
+  expect(state.saves[3].tools[0].configs).toEqual([
+    { name: 'workspace_read_file', enabled: false },
+    { name: 'workspace_write_file', enabled: false, permissionPolicy: { type: 'deny' } },
+  ]);
+  expect(state.errors).toEqual([]);
+});
+
+test('duplicate historical groups show a repair action without rewriting the definition', async ({ page }) => {
+  const state = await fixture(page, 'managed', true, false, [], [
+    { type: 'agent_toolset', configs: [{ name: 'workspace_read_file', enabled: true }] },
+    { type: 'agent_toolset', defaultConfig: { enabled: false } },
+  ]);
+  await page.goto('/agent-center/agents/worker/definition/tools?tenant=default&namespace=personal');
+  await expect(page.getByRole('alert').filter({ hasText: 'Repair the duplicate groups' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '+ Add / configure' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Disable', exact: true })).toHaveCount(0);
+  expect(state.saves).toEqual([]);
+});
+
+test('read-only tools show the effective Deny policy', async ({ page }) => {
+  await fixture(page, 'managed', false, false, [], [
+    { type: 'agent_toolset', defaultConfig: { permissionPolicy: { type: 'deny' } } },
+  ]);
+  await page.goto('/agent-center/agents/worker/definition/tools?tenant=default&namespace=personal');
+  await expect(page.getByText('Denied', { exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Permission for web_search' })).toHaveCount(0);
+});
+
+test('Agent resource editor uses catalog metadata and the opened workspace draft version', async ({ page }) => {
+  const state = await fixture(page, 'managed', true, false);
+  const configs = [{ name: 'sandbox_stat', permissionPolicy: { type: 'deny' } }];
+  const mcp = { type: 'mcp_toolset', mcpServerName: 'docs' };
+  const mcpServers = [{ name: 'docs', url: 'https://docs.example.test/mcp' }];
+  const draft = { type: 'agent_toolset', defaultConfig: { enabled: true }, configs };
+  let tools: AgentToolset[] = [mcp, draft];
+  let version = 8;
+  const writes: unknown[] = [];
+  await page.route('**/api/toolsets/builtin', route => route.fulfill({ json: [
+    { id: 'stat', harnessName: 'sandbox_stat', group: 'filesystem' },
+    { id: 'new_workspace_tool', requiresExplicitEnable: true, group: 'workspace' },
+    { id: 'memory_only', group: 'memory' },
+  ] }));
+  await page.route('**/api/workspaces/pack/files', route => route.fulfill({ json: { files: [] } }));
+  await page.route('**/api/workspaces/pack/tools', route => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      if (body.expectedVersion !== version) return route.fulfill({ status: 409, json: { error: 'Workspace draft changed' } });
+      tools = body.tools;
+      version++;
+    }
+    return route.fulfill({ json: { tools, mcpServers, version } });
+  });
+  await page.goto('/agent-center/agents/worker/definition/tools?tenant=default&namespace=personal');
+  await page.getByRole('button', { name: 'Edit workspace & memory' }).click();
+  const dialog = page.getByRole('dialog', { name: '工作区与记忆' });
+  const summary = dialog.getByText('沙箱与 Durable 工作区文件权限', { exact: true });
+  await summary.click();
+  const stat = dialog.getByRole('checkbox', { name: 'stat', exact: true });
+  const optIn = dialog.getByRole('checkbox', { name: 'new_workspace_tool', exact: true });
+  const save = dialog.getByRole('button', { name: '保存工具权限' });
+  await expect(stat).toBeChecked();
+  await expect(dialog.getByRole('combobox', { name: 'stat 权限' })).toHaveValue('deny');
+  await expect(optIn).not.toBeChecked();
+  await expect(dialog.getByText('memory_only')).toHaveCount(0);
+  await stat.uncheck();
+  await stat.check();
+  await expect(save).toBeDisabled();
+  await optIn.check();
+  await save.click();
+  await expect(dialog.getByText('工具权限已保存到草稿')).toBeVisible();
+  const expected = [mcp, { ...draft, configs: [...configs, { name: 'new_workspace_tool', enabled: true }] }];
+  expect(writes).toEqual([{ tools: expected, mcpServers, expectedVersion: 8 }]);
+  await summary.click();
+  await expect(optIn).toBeChecked();
+  await expect(save).toBeDisabled();
+  version++; // Another editor advances the draft after the form opens.
+  await stat.uncheck();
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('Workspace draft changed');
+  expect(writes[1]).toMatchObject({ expectedVersion: 9 });
+  expect(tools).toEqual(expected);
+  expect(state.saves).toHaveLength(0);
   expect(state.errors).toEqual([]);
 });
 

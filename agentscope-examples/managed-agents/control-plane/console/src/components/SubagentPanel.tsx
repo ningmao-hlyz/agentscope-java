@@ -24,10 +24,15 @@ import {
   deleteSubagent,
 } from '../api/subagents';
 import { AgentDefinition, listAgents } from '../api/agents';
-import { readFile } from '../api/workspace';
+import {
+  listWorkspaceResourceSubagents,
+  upsertWorkspaceResourceSubagent,
+  deleteWorkspaceResourceSubagent,
+} from '../api/workspaces';
 
-interface Props {
-  agentId: string;
+type Target = { agentId: string; workspaceId?: never } | { workspaceId: string; agentId?: never };
+
+type Props = Target & {
   onChanged?: () => void;
   readOnly?: boolean;
 }
@@ -128,6 +133,8 @@ const S: Record<string, React.CSSProperties> = {
   radioLabel: { display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.9rem', color: '#334155', cursor: 'pointer' },
 };
 
+type ListedSubagent = SubagentInfo & { revision?: string; inlineBody?: string; parseError?: string };
+
 type View = 'list' | 'edit' | 'picker';
 
 interface FormState {
@@ -145,27 +152,36 @@ function emptyForm(): FormState {
   return { name: '', description: '', model: '', maxIters: '', tools: '', workspaceMode: 'isolated', workspacePath: '', inlineBody: '' };
 }
 
-function formFromInfo(info: SubagentInfo, body: string): FormState {
+function grantText(tools?: string[]): string {
+  return tools?.length === 0 ? '[]' : tools?.join(', ') ?? '';
+}
+
+function formFromInfo(info: ListedSubagent): FormState {
   return {
     name: info.name,
     description: info.description,
     model: info.model ?? '',
     maxIters: info.maxIters != null ? String(info.maxIters) : '',
-    tools: info.tools?.join(', ') ?? '',
+    tools: grantText(info.tools),
     workspaceMode: info.workspaceMode,
     workspacePath: info.workspacePath ?? '',
-    inlineBody: body,
+    inlineBody: info.inlineBody ?? '',
   };
 }
 
-export default function SubagentPanel({ agentId, onChanged, readOnly = false }: Props) {
+export default function SubagentPanel(props: Props) {
+  return <SubagentEditor key={props.workspaceId ?? props.agentId} {...props} />;
+}
+
+function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: Props) {
   const [view, setView] = useState<View>('list');
-  const [items, setItems] = useState<SubagentInfo[]>([]);
+  const [items, setItems] = useState<ListedSubagent[]>([]);
   const [err, setErr] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const [form, setForm] = useState<FormState>(emptyForm());
-  const [isNew, setIsNew] = useState(true);
+  const [editing, setEditing] = useState<ListedSubagent>();
+  const isNew = editing === undefined;
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
   const [formOk, setFormOk] = useState(false);
@@ -178,38 +194,32 @@ export default function SubagentPanel({ agentId, onChanged, readOnly = false }: 
     setLoading(true);
     setErr(null);
     try {
-      const list = await listSubagents(agentId);
+      const list = workspaceId !== undefined ? await listWorkspaceResourceSubagents(workspaceId) : await listSubagents(agentId);
       setItems(list);
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : 'Failed to load subagents');
     } finally {
       setLoading(false);
     }
-  }, [agentId]);
+  }, [agentId, workspaceId]);
 
   useEffect(() => { reload(); }, [reload]);
 
   function handleNew() {
     setForm(emptyForm());
-    setIsNew(true);
+    setEditing(undefined);
     setFormErr(null);
     setFormOk(false);
     setView('edit');
   }
 
-  async function handleEdit(info: SubagentInfo) {
-    let body = '';
-    if (info.hasInlineBody) {
-      try {
-        const md = await readFile(agentId, `subagents/${info.name}.md`);
-        const endIdx = md.indexOf('---', 3);
-        body = endIdx >= 0 ? md.substring(endIdx + 3).trim() : '';
-      } catch {
-        // ignore read errors
-      }
+  function handleEdit(info: ListedSubagent) {
+    if (info.parseError || !info.revision) {
+      setErr(info.parseError || 'Missing subagent revision. Reload before editing.');
+      return;
     }
-    setForm(formFromInfo(info, body));
-    setIsNew(false);
+    setForm(formFromInfo(info));
+    setEditing(info);
     setFormErr(null);
     setFormOk(false);
     setView('edit');
@@ -225,23 +235,39 @@ export default function SubagentPanel({ agentId, onChanged, readOnly = false }: 
       setFormErr('Name is required');
       return;
     }
+    if (isNew && items.some(item => item.name === nameVal)) {
+      setFormErr('A subagent with this name already exists. Open it to edit or choose another name.');
+      return;
+    }
     setSaving(true);
     setFormErr(null);
     setFormOk(false);
     try {
-      const req: SubagentUpsertRequest = {
+      const text = form.tools.trim();
+      let grants = editing?.tools;
+      if (text !== grantText(grants)) {
+        if (!text) grants = undefined;
+        else if (text === '[]') grants = [];
+        else grants = text.split(',').map(tool => tool.trim()).filter(Boolean);
+      }
+      const req: SubagentUpsertRequest & { createOnly: boolean; expectedRevision?: string } = {
+        createOnly: isNew,
+        expectedRevision: editing?.revision,
         description: form.description.trim(),
         model: form.model.trim() || undefined,
         maxIters: form.maxIters.trim() ? parseInt(form.maxIters, 10) : undefined,
-        tools: form.tools.trim() ? form.tools.split(',').map(t => t.trim()).filter(Boolean) : undefined,
+        tools: grants,
         workspaceMode: form.workspaceMode,
         workspacePath: form.workspacePath.trim() || undefined,
         inlineBody: form.inlineBody.trim() || undefined,
       };
-      await upsertSubagent(agentId, nameVal, req);
+      const saved: ListedSubagent = workspaceId !== undefined
+        ? await upsertWorkspaceResourceSubagent(workspaceId, nameVal, req)
+        : await upsertSubagent(agentId, nameVal, req);
+      setEditing(saved);
       setFormOk(true);
       await reload();
-      onChanged?.();
+      await onChanged?.();
     } catch (e: unknown) {
       setFormErr(e instanceof Error ? e.message : 'Save failed');
     } finally {
@@ -252,10 +278,11 @@ export default function SubagentPanel({ agentId, onChanged, readOnly = false }: 
   async function handleDelete() {
     if (!form.name || !window.confirm(`Delete subagent "${form.name}"?`)) return;
     try {
-      await deleteSubagent(agentId, form.name);
+      if (workspaceId !== undefined) await deleteWorkspaceResourceSubagent(workspaceId, form.name);
+      else await deleteSubagent(agentId, form.name);
       setView('list');
       await reload();
-      onChanged?.();
+      await onChanged?.();
     } catch (e: unknown) {
       setFormErr(e instanceof Error ? e.message : 'Delete failed');
     }
@@ -276,11 +303,12 @@ export default function SubagentPanel({ agentId, onChanged, readOnly = false }: 
   }
 
   async function pickAgent(agent: AgentDefinition) {
+    if (agentId === undefined) return;
     setView('list');
     try {
       await createFromAgent(agentId, agent.id);
       await reload();
-      onChanged?.();
+      await onChanged?.();
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : 'Failed to add subagent');
     }
@@ -326,10 +354,10 @@ export default function SubagentPanel({ agentId, onChanged, readOnly = false }: 
     return (
       <div style={S.root}>
         <div style={S.header}>
-          <button style={S.btn} onClick={() => setView('list')}>← Back</button>
+          <button style={S.btn} disabled={saving} onClick={() => { setView('list'); void reload(); }}>← Back</button>
           <span style={S.title}>{isNew ? 'New subagent' : `Edit: ${form.name}`}</span>
         </div>
-        <div style={S.scroll}>
+        <fieldset disabled={readOnly || saving} style={{ ...S.scroll, border: 0, margin: 0 }}>
           <div style={S.row}>
             <label style={S.fieldLabel}>Name *</label>
             <input
@@ -376,7 +404,8 @@ export default function SubagentPanel({ agentId, onChanged, readOnly = false }: 
               style={S.input}
               value={form.tools}
               onChange={e => setForm({ ...form, tools: e.target.value })}
-              placeholder="e.g. read_file, grep_files, edit_file"
+              aria-label="Tools (comma-separated)"
+              placeholder="e.g. read_file, grep"
             />
           </div>
           <div style={S.row}>
@@ -398,7 +427,8 @@ export default function SubagentPanel({ agentId, onChanged, readOnly = false }: 
               </label>
             </div>
           </div>
-          <p style={{ fontSize: 12, color: '#64748b' }}>Hosted Codex and Qoder require Shared workspace mode. Codex inherits the parent permissions and does not accept per-subagent tool or iteration limits. Qoder supports native tool names and maps max iterations to max turns. Managed runtimes also support isolated workspaces.</p>
+          <p style={{ fontSize: 12, color: '#64748b' }}>Managed subagents inherit ordinary tools when Tools is blank. Enter [] to grant no business tools. Workspace file tools require an explicit grant from both parent and child.</p>
+          <p style={{ fontSize: 12, color: '#64748b' }}>Hosted Codex and Qoder require Shared workspace mode. Codex inherits the parent permissions and does not accept per-subagent tool or iteration limits. Qoder uses the parent tool policy for an empty list. It accepts native tool names and maps max iterations to max turns. Managed runtimes also support isolated workspaces.</p>
           {form.workspaceMode === 'isolated' && (
             <div style={S.row}>
               <label style={S.fieldLabel}>Workspace path (optional)</label>
@@ -431,7 +461,7 @@ export default function SubagentPanel({ agentId, onChanged, readOnly = false }: 
               )}
             </div>
           )}
-        </div>
+        </fieldset>
       </div>
     );
   }
@@ -443,13 +473,13 @@ export default function SubagentPanel({ agentId, onChanged, readOnly = false }: 
         <span style={S.title}>Subagents</span>
         {!readOnly && (
           <>
-            <button style={S.btn} onClick={openPicker}>+ From agent</button>
-            <button style={S.primaryBtn} onClick={handleNew}>+ New</button>
+            {agentId !== undefined && <button style={S.btn} disabled={loading || !!err} onClick={openPicker}>+ From agent</button>}
+            <button style={S.primaryBtn} disabled={loading || !!err} onClick={handleNew}>+ New</button>
           </>
         )}
       </div>
       <div style={S.scroll}>
-        {err && <div style={S.err}>{err}</div>}
+        {err && <div role="alert" style={S.err}>{err} <button style={S.btn} onClick={reload}>Reload subagents</button></div>}
         {loading && <div style={S.empty}>Loading…</div>}
         {!loading && !err && items.length === 0 && (
           <div style={S.empty}>
