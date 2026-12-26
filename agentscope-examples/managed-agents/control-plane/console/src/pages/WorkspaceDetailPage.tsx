@@ -19,7 +19,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { FileTextDraft } from '@/lib/fileTextDraft';
-import { api, ApiError } from '@/lib/apiClient';
+import { ApiError } from '@/lib/apiClient';
 import { getResourceAccess } from '../api/resourceAccess';
 import SubagentPanel from '../components/SubagentPanel';
 import { useControlPlaneScope } from '../app/ScopeContext';
@@ -42,6 +42,7 @@ import {
   listWorkspaceResourceSkills,
   putWorkspaceResourceSkill,
   putWorkspaceTools,
+  readWorkspaceFile,
   writeWorkspaceFile,
   WorkspaceSummary,
   WorkspaceTools,
@@ -92,7 +93,8 @@ function WorkspaceDetail({ id }: { id: string }) {
   const tools = draft?.tools ?? [];
   const mcpServers = draft?.mcpServers ?? [];
   const [catalogDraft, setCatalogDraft] = useState<McpServerSpec>();
-  const [agentsMd, setAgentsMd] = useState<FileTextDraft>();
+  const [agentsMd, setAgentsMd] = useState<{ text: FileTextDraft; revision: string | null }>();
+  const [agentsBackups, setAgentsBackups] = useState<string[]>([]);
   const [agentsProblem, setAgentsProblem] = useState('');
   const [agentsLoad, setAgentsLoad] = useState(0);
   const [err, setErr] = useState<string | null>(null);
@@ -149,13 +151,9 @@ function WorkspaceDetail({ id }: { id: string }) {
 
   useEffect(() => {
     let active = true;
-    api.get<{ content: string }>(`/api/workspaces/${encodeURIComponent(id)}/file?path=AGENTS.md`)
-      .then(f => { if (active) setAgentsMd(FileTextDraft.from(f.content)); })
-      .catch(e => {
-        if (!active) return;
-        if (e instanceof ApiError && e.status === 404) setAgentsMd(FileTextDraft.from(''));
-        else setAgentsProblem(e.message);
-      });
+    readWorkspaceFile(id, 'AGENTS.md')
+      .then(file => { if (active) setAgentsMd({ text: FileTextDraft.from(file.content), revision: file.revision }); })
+      .catch(e => { if (active) setAgentsProblem(e.message); });
     return () => { active = false; };
   }, [id, agentsLoad]);
 
@@ -174,15 +172,28 @@ function WorkspaceDetail({ id }: { id: string }) {
     setToolsLoad(n => n + 1);
   }
 
+  function reloadAgentsMd() {
+    if (agentsMd) {
+      const backup = agentsMd.text.serialize();
+      setAgentsBackups(previous => previous.includes(backup) ? previous : [...previous, backup]);
+    }
+    setAgentsMd(undefined);
+    setAgentsProblem('');
+    setAgentsLoad(n => n + 1);
+  }
+
   async function saveAgentsMd() {
-    if (!agentsMd) return;
+    if (!canEdit || !agentsMd || agentsProblem || saving) return;
     setSaving(true);
     try {
-      await writeWorkspaceFile(id, 'AGENTS.md', agentsMd.serialize());
-      await reloadMeta();
+      const content = agentsMd.text.serialize();
+      const revision = await writeWorkspaceFile(id, 'AGENTS.md', content, agentsMd.revision);
+      setAgentsMd({ text: FileTextDraft.from(content), revision });
       setErr(null);
+      await reloadMeta().catch(e => setErr(e.message));
     } catch (e: unknown) {
-      setErr(e instanceof Error ? e.message : 'Save failed');
+      if (e instanceof ApiError && e.status !== 409) setErr(e.message);
+      else setAgentsProblem(e instanceof Error ? e.message : 'Save failed');
     } finally {
       setSaving(false);
     }
@@ -325,14 +336,12 @@ function WorkspaceDetail({ id }: { id: string }) {
 
       {tab === 'agentsmd' && (
         <div>
-          {agentsProblem && <p role="alert">{agentsProblem} <button onClick={() => {
-            setAgentsProblem('');
-            setAgentsLoad(n => n + 1);
-          }}>Reload AGENTS.md</button></p>}
+          {agentsProblem && <p role="alert">{agentsProblem} <button onClick={reloadAgentsMd}>Reload AGENTS.md</button></p>}
           <textarea
+            aria-label="AGENTS.md content"
             readOnly={!canEdit || !agentsMd || saving}
-            value={agentsMd?.value ?? ''}
-            onChange={e => setAgentsMd(agentsMd?.edit(e.currentTarget.value, e.currentTarget.selectionEnd))}
+            value={agentsMd?.text.value ?? ''}
+            onChange={e => agentsMd && setAgentsMd({ ...agentsMd, text: agentsMd.text.edit(e.currentTarget.value, e.currentTarget.selectionEnd) })}
             style={{
               width: '100%',
               minHeight: 320,
@@ -346,7 +355,7 @@ function WorkspaceDetail({ id }: { id: string }) {
           />
           <button
             onClick={saveAgentsMd}
-            disabled={!canEdit || !agentsMd || saving}
+            disabled={!canEdit || !agentsMd || !!agentsProblem || saving}
             style={{
               marginTop: 12,
               padding: '10px 16px',
@@ -360,6 +369,12 @@ function WorkspaceDetail({ id }: { id: string }) {
           >
             Save AGENTS.md
           </button>
+          {agentsBackups.map((backup, i) => (
+            <div key={i}>
+              <label>Draft before reload <textarea readOnly rows={6} value={backup} /></label>
+              <button onClick={() => setAgentsBackups(previous => previous.filter(item => item !== backup))}>Discard draft copy</button>
+            </div>
+          ))}
         </div>
       )}
 

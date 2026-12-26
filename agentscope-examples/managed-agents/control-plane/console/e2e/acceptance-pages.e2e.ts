@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
+import { workspaceFile } from './workspace-file-fixture';
 
 async function fixture(page: Page, handler: (path: string, route: Route, json: (data: unknown) => Promise<void>) => Promise<boolean | void>, roles: string[] = ['admin', 'developer', 'operator', 'member']) {
   const token = `test.${Buffer.from(JSON.stringify({ username: 'alice', roles })).toString('base64url')}.test`;
@@ -24,7 +25,7 @@ test('Workspace discovers MCP before editing and combines installed skills with 
   await fixture(page, async (path, route, json) => {
     if (path.endsWith('/resources/workspace/pack/access')) { await json({ decisions: [{ action: 'edit', allowed: true }] }); return true; }
     if (path === '/api/workspaces/pack') { await json({ id: 'pack', name: 'Review workspace', version: 1 }); return true; }
-    if (path.endsWith('/file')) { await json({ content: 'Instructions' }); return true; }
+    if (path.endsWith('/file')) { await json(workspaceFile('AGENTS.md', 'Instructions')); return true; }
     if (path.endsWith('/subagents')) { await json([]); return true; }
     if (path.endsWith('/tools')) {
       if (route.request().method() === 'PUT') {

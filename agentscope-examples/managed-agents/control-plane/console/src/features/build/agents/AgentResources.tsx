@@ -4,8 +4,9 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefCallback, type 
 import { Plus } from "lucide-react";
 import { Fault, type ManagedAgentClient, type ManagedDefinition, type ManagedMemoryStore, type ManagedWorkspace } from "@agentscope-ai/managed-agents-sdk";
 import { patchBuiltinConfigs } from "@/api/tools";
-import { fetchBuiltinToolCatalog, getWorkspaceTools, putWorkspaceTools } from "@/api/workspaces";
+import { deleteWorkspaceFile, fetchBuiltinToolCatalog, getWorkspaceTools, putWorkspaceTools, readWorkspaceFile, writeWorkspaceFile } from "@/api/workspaces";
 import { BuiltinToolForm } from "@/components/ToolsCatalogPanel";
+import { ApiError } from "@/lib/apiClient";
 import { FileTextDraft } from "@/lib/fileTextDraft";
 import { submit, str } from "@/lib/formFields";
 import { Window, Load, type Action } from "@/features/personal/personal-settings";
@@ -188,11 +189,11 @@ function RawMarkdown({
 
 type RawEditorProps = {
   rawForm: RefCallback<HTMLFormElement>;
-  initialChild?: string;
+  initialPath?: string;
 };
 
-function SubagentEditor({ w, act, rawForm, initialChild = "" }: { w: ManagedWorkspace; act: Action } & RawEditorProps) {
-  const [selection, select] = useState(initialChild);
+function SubagentEditor({ w, act, rawForm, initialPath = "" }: { w: ManagedWorkspace; act: Action } & RawEditorProps) {
+  const [selection, select] = useState(childFileName(initialPath) ?? "");
   return (
     <Load read={() => w.subagentDrafts()}>
       {(drafts) => {
@@ -274,13 +275,13 @@ function DraftEditor({
   skill,
   act,
   rawForm,
-  initialChild,
+  initialPath,
 }: {
   w: ManagedWorkspace;
   skill: boolean;
   act: Action;
 } & RawEditorProps) {
-  const [selection, choose] = useState(!skill && initialChild ? `subagents/${initialChild}.md` : "");
+  const [selection, choose] = useState(skill ? "" : initialPath ?? "");
   return (
     <Load
       read={async () =>
@@ -308,14 +309,10 @@ function DraftEditor({
                 if (!draft) throw Error("子 Agent 已变更，请刷新后核对");
                 return { text: draft.markdown, revision: draft.revision };
               }
-              const s = path && skill ? await w.skill(path) : undefined;
-              return {
-                text: path
-                  ? skill
-                    ? s?.markdown
-                    : (await w.read(path)).content
-                  : "",
-              };
+              if (!path) return { text: "", revision: null };
+              if (skill) return { text: (await w.skill(path)).markdown, revision: null };
+              const file = await readWorkspaceFile(w.id, path);
+              return { text: file.content, revision: file.revision };
             }}
           >
             {(doc) => (
@@ -324,7 +321,7 @@ function DraftEditor({
                 data-workspace={w.id}
                 onSubmit={submit((f) =>
                   act(async () => {
-                    const key = str(f, "key").trim();
+                    const key = !skill && path ? path : str(f, "key").trim();
                     const childName = !skill && childFileName(key);
                     if (!path && paths.includes(key))
                       throw Error("已有同名内容，请选择后再编辑");
@@ -336,7 +333,7 @@ function DraftEditor({
                         str(f, "markdown"),
                         path ? { expectedRevision: doc.revision ?? "" } : { createOnly: true },
                       );
-                    else await w.write(key, str(f, "markdown"));
+                    else await writeWorkspaceFile(w.id, key, str(f, "markdown"), doc.revision);
                   }, "已保存到工作区草稿，请发布并应用到 Agent"),
                 )}
               >
@@ -345,7 +342,7 @@ function DraftEditor({
                   <input
                     required
                     name="key"
-                    defaultValue={path}
+                    defaultValue={path || (!skill ? selection : "")}
                     readOnly={!!path}
                     placeholder={skill ? "weekly-review" : "AGENTS.md"}
                   />
@@ -365,7 +362,7 @@ function DraftEditor({
                 </label>
                 <div className="row">
                   <button className="primary">保存草稿</button>
-                  {path && (
+                  {path && (skill || doc.revision !== null) && (
                     <button
                       type="button"
                       className="danger"
@@ -375,7 +372,7 @@ function DraftEditor({
                             if (skill) await w.removeSkill(path);
                             else if (child)
                               await w.removeSubagent(child, { expectedRevision: doc.revision ?? "" });
-                            else await w.remove(path);
+                            else if (doc.revision !== null) await deleteWorkspaceFile(w.id, path, doc.revision);
                           }, "已从草稿移除");
                       }}
                     >
@@ -517,26 +514,26 @@ export function AgentResources({
   const [workspace, select] = useState(""),
     [memory, choose] = useState("");
   const openedForm = useRef<HTMLFormElement | null>(null);
-  const conflict = useRef<{ form: HTMLFormElement; name: string }>();
+  const conflict = useRef<{ form: HTMLFormElement; path: string }>();
   const nextBackupId = useRef(0);
-  const [backups, setBackups] = useState<{ id: number; workspace: string; name: string; markdown: string }[]>([]);
+  const [backups, setBackups] = useState<{ id: number; workspace: string; path: string; markdown: string }[]>([]);
   const rawForm = useCallback((next: HTMLFormElement | null) => {
     const failed = conflict.current;
     if (!next && failed && failed.form === openedForm.current) {
       const backup = {
         id: nextBackupId.current++, workspace: failed.form.dataset.workspace!,
-        name: failed.name, markdown: str(new FormData(failed.form), "markdown"),
+        path: failed.path, markdown: str(new FormData(failed.form), "markdown"),
       };
       setBackups(previous => [
         backup,
-        ...previous.filter(b => b.workspace !== backup.workspace || b.name !== backup.name || b.markdown !== backup.markdown),
+        ...previous.filter(b => b.workspace !== backup.workspace || b.path !== backup.path || b.markdown !== backup.markdown),
       ]);
       conflict.current = undefined;
     }
     openedForm.current = next;
   }, []);
   // Keep the last edits when this particular conflicted form closes or refreshes.
-  function childAction(act: Action): Action {
+  function fileAction(act: Action): Action {
     return (task, note) => {
       const form = openedForm.current;
       act(async () => {
@@ -544,14 +541,17 @@ export function AgentResources({
           await task();
           conflict.current = undefined;
         } catch (e) {
-          if (form && form === openedForm.current && e instanceof Fault && e.status === 409) {
+          if (!(e instanceof Fault || e instanceof ApiError) || e.status !== 409) throw e;
+          if (form && form === openedForm.current) {
             const fields = form.elements;
             const nameInput = fields.namedItem("name") as HTMLInputElement | null;
             const keyInput = fields.namedItem("key") as HTMLInputElement | null;
-            const name = nameInput?.value || childFileName(keyInput?.value.trim() ?? "");
-            if (name) conflict.current = { form, name };
+            const key = keyInput?.readOnly ? keyInput.value : keyInput?.value.trim();
+            const path = nameInput?.value ? `subagents/${nameInput.value}.md` : key;
+            if (path) conflict.current = { form, path };
           }
-          throw e;
+          // Window displays reload guidance for SDK conflicts.
+          throw e instanceof Fault ? e : new Fault("CONFLICT", e.message, e.status);
         }
       }, note);
     };
@@ -654,8 +654,8 @@ export function AgentResources({
                 {(items) => {
                   const selected = workspace || d.workspaceId || items[0]?.id,
                     w = selected && c.workspace(selected);
-                  const drafts = backups.filter(b => b.workspace === selected);
-                  const rawEditor = { rawForm, initialChild: drafts[0]?.name };
+                  const drafts = backups.filter(b => b.workspace === selected && (tab !== "子 Agent" || childFileName(b.path)));
+                  const rawEditor = { rawForm, initialPath: drafts[0]?.path };
                   const apply = async (version?: number) => {
                     if (w) {
                       await c.adoptWorkspace(
@@ -725,7 +725,7 @@ export function AgentResources({
                       {w && (
                         <div key={w.id} className="stack">
                           {tab === "子 Agent" ? (
-                            <SubagentEditor w={w} act={childAction(act)} {...rawEditor} />
+                            <SubagentEditor w={w} act={fileAction(act)} {...rawEditor} />
                           ) : tab === "MCP" ? (
                             <McpEditor w={w} act={act} />
                           ) : (
@@ -733,13 +733,13 @@ export function AgentResources({
                               {...rawEditor}
                               w={w}
                               skill={tab === "Skill"}
-                              act={tab === "Skill" ? act : childAction(act)}
+                              act={tab === "Skill" ? act : fileAction(act)}
                             />
                           )}
                           {(tab === "子 Agent" || tab === "工作区") && drafts.map(backup => (
                             <div key={backup.id}>
                               <label>
-                                冲突前的草稿 · subagents/{backup.name}.md
+                                冲突前的草稿 · {backup.path}
                                 <textarea readOnly rows={6} value={backup.markdown} />
                               </label>
                               <p>请在上方选择同一文件，对照最新内容手工合并后保存。</p>

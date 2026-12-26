@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
+import { workspaceFile } from './workspace-file-fixture';
 import type { AgentToolset } from '../src/api/agents';
 
 const multiagent = { type: 'multiagent', agents: [{ type: 'agent', id: 'reviewer', version: 4 }] };
@@ -595,18 +596,18 @@ test('ordinary workspace file notes.md preserves mixed line endings on save', as
   const file = 'notes.md';
   const writes: unknown[] = [];
   await page.route('**/api/workspaces/pack/file?path=notes.md', route =>
-    route.fulfill({ json: { path: file, content: mixedFile } }));
+    route.fulfill({ json: workspaceFile(file, mixedFile) }));
   await page.route('**/api/workspaces/pack/file', route => {
     if (route.request().method() !== 'PUT') return route.fallback();
     writes.push(route.request().postDataJSON());
-    return route.fulfill({ json: { path: file } });
+    return route.fulfill({ json: { path: file, revision: workspaceFile(file, editedFile).revision } });
   });
   const dialog = await openResourceEditor(page, [file]);
   await dialog.getByLabel('工作区文件').selectOption(file);
   await editMixedFile(page, '文件内容');
   await dialog.getByRole('button', { name: '保存草稿' }).click();
   await expect(dialog.getByRole('status')).toContainText('已保存到工作区草稿');
-  expect(writes).toEqual([{ path: file, content: editedFile }]);
+  expect(writes).toEqual([{ path: file, content: editedFile, expectedRevision: workspaceFile(file, mixedFile).revision }]);
   expect(errors).toEqual([]);
 });
 
@@ -652,8 +653,9 @@ test('private file read failure cannot offer the previous file for saving', asyn
   await expect(page.getByLabel('Definition file content')).toHaveValue('file two');
 });
 
-async function workspacePageFixture(page: Page) {
-  await fixture(page);
+async function workspacePageFixture(page: Page, kind = 'hosted-runtime') {
+  await fixture(page, kind);
+  await page.route('**/api/workspaces/pack/file?path=AGENTS.md', route => route.fulfill({ json: workspaceFile('AGENTS.md', 'Instructions') }));
   await page.route('**/resources/workspace/pack/access*', route => route.fulfill({ json: { decisions: [{ action: 'edit', allowed: true }] } }));
   await page.route('**/api/workspaces/pack', route => route.fulfill({ json: { id: 'pack', name: 'Review pack', version: 1 } }));
   await page.route('**/api/workspaces/pack/skills', route => route.fulfill({ json: ['first','second'].map(name => ({ name, dirName: name })) }));
@@ -688,6 +690,170 @@ test('workspace skill save uses the selected file when an earlier read finishes 
   await expect.poll(() => writes).toEqual([{ markdown: 'edited second\r\n' }]);
 });
 
+// Both pages use the same file. Legacy unconditional mutations succeed just as they do in Go.
+function ordinaryFileRoutes(path: string, initial?: string) {
+  let content = initial;
+  const attempts: unknown[] = [];
+  async function handle(route: Route) {
+    const req = route.request(), query = new URL(req.url()).searchParams;
+    const current = content === undefined ? undefined : workspaceFile(path, content);
+    if (req.method() === 'GET') {
+      expect(query.get('path')).toBe(path);
+      return route.fulfill(current ? { json: current } : { status: 404, json: { error: 'file not found' } });
+    }
+    const deleting = req.method() === 'DELETE';
+    const body = deleting ? Object.fromEntries(query) : req.postDataJSON();
+    attempts.push(body);
+    expect(body.path).toBe(path);
+    if ((body.createOnly && current) ||
+        (body.expectedRevision !== undefined && body.expectedRevision !== current?.revision)) {
+      return route.fulfill({ status: 409, json: { error: 'File changed' } });
+    }
+    if (deleting) {
+      content = undefined;
+      return route.fulfill({ status: 204 });
+    }
+    expect(req.method()).toBe('PUT');
+    content = body.content;
+    const conditional = body.createOnly || body.expectedRevision !== undefined;
+    return route.fulfill({ json: conditional ? { path, revision: workspaceFile(path, body.content).revision } : { path } });
+  }
+  return {
+    install: (page: Page) => page.route(url => url.pathname === '/api/workspaces/pack/file', handle),
+    attempts, get content() { return content; },
+  };
+}
+
+test('ordinary workspace editors reject stale saves and deletes, retain drafts and reopen the current file', async ({ page, context }) => {
+  const detail = await context.newPage();
+  const path = 'AGENTS.md', initial = '说明  \r\n第二行\n', winner = '新版  \r\n第二行\n';
+  const file = ordinaryFileRoutes(path, initial);
+  await fixture(page, 'managed');
+  await workspacePageFixture(detail);
+  await file.install(page);
+  await file.install(detail);
+  const dialog = await openResourceEditor(page, [path]);
+  await dialog.getByLabel('工作区文件').selectOption(path);
+  const modalText = dialog.getByLabel('文件内容');
+  await expect(modalText).toHaveValue('说明  \n第二行\n');
+  await detail.goto('/agent-center/workspaces/pack?tab=agentsmd');
+  const instructions = detail.locator('textarea').first(), save = detail.getByRole('button', { name: 'Save AGENTS.md' });
+  await expect(instructions).toHaveValue('说明  \n第二行\n');
+  await instructions.fill('我的草稿  \n第二行\n');
+  await modalText.fill('新版  \n第二行\n');
+  const modalSave = dialog.getByRole('button', { name: '保存草稿' });
+  await modalSave.click();
+  await expect(dialog.getByRole('status')).toContainText('已保存到工作区草稿');
+  expect(file.content).toBe(winner);
+  await dialog.getByLabel('工作区文件').selectOption(path);
+  await expect(modalText).toHaveValue('新版  \n第二行\n');
+
+  const response = detail.waitForResponse(r => r.request().method() === 'PUT');
+  await save.click();
+  expect((await response).status()).toBe(409);
+  const originalRevision = workspaceFile(path, initial).revision;
+  expect(file.attempts.slice(0, 2)).toEqual([
+    { path, content: winner, expectedRevision: originalRevision },
+    { path, content: '我的草稿  \r\n第二行\n', expectedRevision: originalRevision },
+  ]);
+  await expect(instructions).toHaveValue('我的草稿  \n第二行\n');
+  expect(file.content).toBe(winner);
+  await detail.getByRole('button', { name: 'Reload AGENTS.md' }).click();
+  await expect(detail.getByLabel('Draft before reload')).toHaveValue('我的草稿  \n第二行\n');
+  await expect(instructions).toHaveValue('新版  \n第二行\n');
+  await instructions.fill('手工合并  \n第二行\n');
+  await save.click();
+  const merged = '手工合并  \r\n第二行\n';
+  await expect.poll(() => file.content).toBe(merged);
+  // The next save must use the receipt, even without an intervening read.
+  await instructions.fill('最终版  \n第二行\n');
+  await save.click();
+  const latest = '最终版  \r\n第二行\n';
+  await expect.poll(() => file.content).toBe(latest);
+  expect(file.attempts[3]).toEqual({ path, expectedRevision: workspaceFile(path, merged).revision, content: latest });
+
+  await modalText.fill('弹窗草稿\n');
+  await modalSave.click();
+  await expect(dialog.getByRole('alert')).toContainText('File changed');
+  await expect(modalText).toHaveValue('弹窗草稿\n');
+  const remove = dialog.getByRole('button', { name: '移除', exact: true });
+  page.once('dialog', d => d.accept());
+  await remove.click();
+  await expect(dialog.getByRole('alert')).toContainText('File changed');
+  expect(file.attempts.at(-1)).toEqual({ path, expectedRevision: workspaceFile(path, winner).revision });
+  expect(file.content).toBe(latest);
+  await dialog.getByRole('button', { name: '刷新设置' }).click();
+  await expect(dialog.getByLabel('冲突前的草稿 · AGENTS.md')).toHaveValue('弹窗草稿\n');
+  await expect(modalText).toHaveValue('最终版  \n第二行\n');
+  page.once('dialog', d => d.accept());
+  await remove.click();
+  await expect(dialog.getByRole('status')).toContainText('已从草稿移除');
+  expect(file.attempts.at(-1)).toEqual({ path, expectedRevision: workspaceFile(path, latest).revision });
+  expect(file.content).toBeUndefined();
+});
+
+test('ordinary workspace file creation from a stale list and a 404 is create-only', async ({ page }) => {
+  await fixture(page, 'managed');
+  const path = '新 文件.md';
+  const file = ordinaryFileRoutes(path);
+  await file.install(page);
+  const dialog = await openResourceEditor(page, [path]);
+  await dialog.getByLabel('工作区文件').selectOption(path);
+  await expect(dialog.getByLabel('文件内容')).toHaveValue('');
+  await expect(dialog.getByRole('button', { name: '移除', exact: true })).toHaveCount(0);
+  await dialog.getByLabel('文件内容').fill('新建');
+  const save = dialog.getByRole('button', { name: '保存草稿' });
+  await save.click();
+  await expect(dialog.getByRole('status')).toContainText('已保存到工作区草稿');
+  expect(file.attempts).toEqual([{ path, content: '新建', createOnly: true }]);
+
+  // Simulate a stale list that does not show the newly created file.
+  await page.route('**/api/workspaces/pack/files', route => route.fulfill({ json: { files: [] } }));
+  await dialog.getByRole('button', { name: '刷新设置' }).click();
+  await dialog.getByLabel('文件路径').fill(path);
+  await dialog.getByLabel('文件内容').fill('并发创建');
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('File changed');
+  expect(file.attempts.at(-1)).toEqual({ path, content: '并发创建', createOnly: true });
+  await expect(dialog.getByLabel('文件内容')).toHaveValue('并发创建');
+  expect(file.content).toBe('新建');
+});
+
+test('ordinary workspace file editors reject incomplete reads and ambiguous save receipts', async ({ page }) => {
+  const path = 'AGENTS.md', content = 'original';
+  await workspacePageFixture(page, 'managed');
+  const writes: unknown[] = [];
+  let valid = false;
+  await page.route(url => url.pathname === '/api/workspaces/pack/file', route => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: valid ? workspaceFile(path, content) : { path, content } });
+    }
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { path } });
+  });
+  const dialog = await openResourceEditor(page, [path]);
+  await dialog.getByLabel('工作区文件').selectOption(path);
+  await expect(dialog.getByRole('alert')).toContainText(/revision/i);
+  await expect(dialog.getByRole('button', { name: '保存草稿' })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: '移除', exact: true })).toHaveCount(0);
+
+  await page.goto('/agent-center/workspaces/pack?tab=agentsmd');
+  const save = page.getByRole('button', { name: 'Save AGENTS.md' });
+  await expect(page.getByRole('alert')).toContainText(/revision/i);
+  await expect(save).toBeDisabled();
+  expect(writes).toEqual([]);
+  valid = true;
+  await page.getByRole('button', { name: 'Reload AGENTS.md' }).click();
+  const editor = page.locator('textarea').first();
+  await expect(editor).toHaveValue(content);
+  await editor.fill('my draft');
+  await save.click();
+  await expect(page.getByRole('alert')).toContainText(/revision/i);
+  await expect(editor).toHaveValue('my draft');
+  await expect(save).toBeDisabled();
+  expect(writes).toEqual([{ path, content: 'my draft', expectedRevision: workspaceFile(path, content).revision }]);
+});
+
 test('workspace instructions wait for a successful read and distinguish missing files', async ({ page }) => {
   await workspacePageFixture(page);
   let fail = true;
@@ -695,8 +861,9 @@ test('workspace instructions wait for a successful read and distinguish missing 
   await page.route('**/api/workspaces/pack/file?path=AGENTS.md', route =>
     route.fulfill({ status: fail ? 500 : 404, json: { error: fail ? 'Read failed' : 'file not found' } }));
   await page.route('**/api/workspaces/pack/file', route => {
-    writes.push(route.request().postDataJSON());
-    return route.fulfill({ json: {} });
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    return route.fulfill({ json: { path: body.path, revision: workspaceFile(body.path, body.content).revision } });
   });
   await page.goto('/agent-center/workspaces/pack?tab=agentsmd&tenant=default&namespace=personal');
   const save = page.getByRole('button', { name: 'Save AGENTS.md' });
@@ -708,7 +875,12 @@ test('workspace instructions wait for a successful read and distinguish missing 
   await expect(save).toBeEnabled();
   await page.locator('textarea').fill('new instructions');
   await save.click();
-  await expect.poll(() => writes).toEqual([{ path: 'AGENTS.md', content: 'new instructions' }]);
+  await expect.poll(() => writes).toEqual([{ path: 'AGENTS.md', content: 'new instructions', createOnly: true }]);
+  await page.locator('textarea').fill('second save');
+  await save.click();
+  await expect.poll(() => writes[1]).toEqual({
+    path: 'AGENTS.md', content: 'second save', expectedRevision: workspaceFile('AGENTS.md', 'new instructions').revision,
+  });
 });
 
 test('editing Skill markdown leaves concurrently edited companion files alone', async ({ page }) => {
@@ -738,10 +910,11 @@ test('editing Skill markdown leaves concurrently edited companion files alone', 
 test('a file draft can be saved after clearing its last character', async ({ page }) => {
   await fixture(page, 'managed');
   const writes: unknown[] = [];
-  await page.route('**/api/workspaces/pack/file?path=notes.md', route => route.fulfill({ json: { path: 'notes.md', content: 'x' } }));
+  await page.route('**/api/workspaces/pack/file?path=notes.md', route => route.fulfill({ json: workspaceFile('notes.md', 'x') }));
   await page.route('**/api/workspaces/pack/file', route => {
-    writes.push(route.request().postDataJSON());
-    return route.fulfill({ json: {} });
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    return route.fulfill({ json: { path: body.path, revision: workspaceFile(body.path, body.content).revision } });
   });
   const dialog = await openResourceEditor(page, ['notes.md']);
   await dialog.getByLabel('工作区文件').selectOption('notes.md');
@@ -749,7 +922,7 @@ test('a file draft can be saved after clearing its last character', async ({ pag
   await expect(editor).toHaveValue('x');
   await editor.fill('');
   await dialog.getByRole('button', { name: '保存草稿' }).click();
-  await expect.poll(() => writes).toEqual([{ path: 'notes.md', content: '' }]);
+  await expect.poll(() => writes).toEqual([{ path: 'notes.md', content: '', expectedRevision: workspaceFile('notes.md', 'x').revision }]);
 });
 
 test('switching child after a conflict keeps the failed draft under its original name', async ({ page }) => {

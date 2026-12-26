@@ -15,6 +15,7 @@
  */
 
 import { test, expect, type Page } from '@playwright/test';
+import { workspaceFile } from './workspace-file-fixture';
 
 // API fixtures keep this check independent of live accounts, credentials and MCP providers.
 async function workspaceFixture(page: Page, editable = true) {
@@ -49,7 +50,7 @@ async function workspaceFixture(page: Page, editable = true) {
       }
       return json({ ...definition, version });
     }
-    if (path.endsWith('/file')) return json({ content: '', path: 'AGENTS.md' });
+    if (path.endsWith('/file')) return json(workspaceFile('AGENTS.md', ''));
     return json([]);
   });
   return {

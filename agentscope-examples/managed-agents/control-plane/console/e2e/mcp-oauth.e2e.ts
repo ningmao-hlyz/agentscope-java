@@ -15,6 +15,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { workspaceFile } from './workspace-file-fixture';
 import type { McpOAuthConnection } from '../src/api/mcpOAuth';
 
 for (const scenario of ['agent', 'cancel', 'denied'] as const) {
@@ -56,7 +57,7 @@ for (const scenario of ['agent', 'cancel', 'denied'] as const) {
       if (path.endsWith('/resources/workspace/review/access')) return json({ decisions: [{ action: 'edit', allowed: true }] });
       if (path === '/api/workspaces/review') return json({ id: 'review', name: 'CRM workspace', version: 1 });
       if (path === '/api/workspaces/review/tools') return json({ version: 1, mcpServers: [server], tools: [] });
-      if (path.endsWith('/file')) return json({ content: '', path: 'AGENTS.md' });
+      if (path.endsWith('/file')) return json(workspaceFile('AGENTS.md', ''));
       if (path === '/api/vaults') return json([{ id: 'vault', displayName: 'CRM team', createdAt: 1, updatedAt: 1 }]);
       if (path === '/api/vaults/vault/oauth-connections') {
         if (req.method() === 'POST') {
