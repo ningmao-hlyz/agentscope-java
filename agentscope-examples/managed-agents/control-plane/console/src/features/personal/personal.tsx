@@ -317,6 +317,7 @@ function Chat({
     (!state.collaborative ||
       state.role === "owner" ||
       state.role === "approver");
+  const approvalTurns = new Set(state?.interactions.map((i) => i.turnId));
   const devices = useDevices(client, !!state?.deviceId);
   const device = devices.list?.find((d) => d.id === state?.deviceId);
   const active = state?.turns.find(
@@ -508,7 +509,7 @@ function Chat({
                 <Bot size={19} />
                 <b>Agent</b>
                 <small>
-                  {state.interactions.some((i) => i.turnId === t.turnId)
+                  {approvalTurns.has(t.turnId)
                     ? "等待审批"
                     : (labels[t.status] ?? t.status)}
                 </small>
@@ -533,7 +534,7 @@ function Chat({
                       改为补充指令
                     </button>
                   )}
-                {t.waiting && t.status === "waiting" && (
+                {t.waiting && t.status === "waiting" && !approvalTurns.has(t.turnId) && (
                   <small>
                     {String(
                       t.waiting.reason ?? t.waiting.type ?? "等待外部结果",

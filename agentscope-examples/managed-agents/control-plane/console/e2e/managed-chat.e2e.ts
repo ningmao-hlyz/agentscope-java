@@ -181,6 +181,7 @@ async function openApprovalHistory(page: Page, exportResponse?: Promise<void>) {
   const sessions = [
     { id: 'review', title: 'Review report', tool: 'read_report' },
     { id: 'export', title: 'Export summary', tool: 'export_summary' },
+    { id: 'waiting', title: 'Await delivery', tool: '' },
   ];
   const decisions = new Map<string, boolean>();
   const writes: { session: string; body: unknown; key: string }[] = [];
@@ -221,10 +222,10 @@ async function openApprovalHistory(page: Page, exportResponse?: Promise<void>) {
       agentId: 'worker', metadata: { title: session.title }, resource: { agentVersion: 1 },
       snapshot: { session: { sessionId: id }, cursor: 'cursor-' + sequence, sequence,
         runs: [{ runId, thread: { threadId: 'main' }, status: pending ? 'WAITING' : 'SUCCEEDED',
-          ...(pending ? { waiting: { key: 'interaction:' + interactionId, deadline: 0 } }
+          ...(pending ? { waiting: { key: session.tool ? 'interaction:' + interactionId : 'delivery-ready', deadline: 0 } }
             : { output: { content: [{ type: 'text', text: session.title + (decisions.get(id) ? ' allowed' : ' denied') }] } }) }],
-        projection: { interactions: { [interactionId]: { id: interactionId, turnId: runId, requestId: 'call-' + id,
-          kind: 'confirmation', status: pending ? 'pending' : 'resolved', call: { name: session.tool, arguments: { report: id } } } } },
+        projection: { interactions: session.tool ? { [interactionId]: { id: interactionId, turnId: runId, requestId: 'call-' + id,
+          kind: 'confirmation', status: pending ? 'pending' : 'resolved', call: { name: session.tool, arguments: { report: id } } } } : {} },
       } } });
   });
 
@@ -233,6 +234,18 @@ async function openApprovalHistory(page: Page, exportResponse?: Promise<void>) {
   const open = (name: string) => history.getByRole('button', { name: new RegExp(name) }).click();
   return { open, writes, errors };
 }
+
+test('distinguishes a pending approval from a turn waiting for an external result', async ({ page }) => {
+  const { open, writes } = await openApprovalHistory(page);
+  await open('Await delivery');
+  await expect(page.getByText('等待外部结果', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '允许一次' })).toHaveCount(0);
+  await open('Review report');
+  await expect(page.getByText('等待审批', { exact: true })).toBeVisible();
+  await expect(page.getByText('允许执行 read_report 吗？')).toBeVisible();
+  await expect(page.getByText('等待外部结果', { exact: true })).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
 
 test('retries the same approval after reopening its session without changing the other decision', async ({ page }) => {
   let releaseExport!: () => void;
