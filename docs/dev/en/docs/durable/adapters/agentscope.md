@@ -125,3 +125,5 @@ long position = binding.workspace().putIfVersion(
 ```
 
 A positive position is the committed version. Zero means the condition failed. Retrying the same operation in the same Turn returns the original position or conflict, even after another write. Reusing the ID with different arguments raises a conflict. A tool that performs another external effect needs its own recovery contract.
+
+When the Harness assembles a prompt, its remote filesystem pins a workspace version. The transactional Durable backend loads file bodies for each namespace on first access. A full snapshot for export or restore still includes every namespace. Backends that implement only the full snapshot API can supply the same pinned view by filtering it.

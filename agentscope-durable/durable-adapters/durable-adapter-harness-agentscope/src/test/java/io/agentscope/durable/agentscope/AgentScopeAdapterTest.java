@@ -2750,7 +2750,7 @@ class AgentScopeAdapterTest {
                             return call.callRealMethod();
                         })
                 .when(backend)
-                .resourceSnapshot(any(), any());
+                .resourceSnapshot(any(), any(), any());
         doAnswer(
                         call -> {
                             reasoningWorker.compareAndSet(null, Thread.currentThread());

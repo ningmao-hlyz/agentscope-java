@@ -503,6 +503,18 @@ public interface SessionBackend extends AutoCloseable {
     /** Load one committed workspace view. A null version selects the current view. */
     SessionResources.Snapshot resourceSnapshot(Lease lease, SessionResources.Version version);
 
+    /** Load one exact namespace from the same committed view as the full snapshot. */
+    default SessionResources.Snapshot resourceSnapshot(
+            Lease lease, SessionResources.Version version, List<String> namespace) {
+        var scope = List.copyOf(namespace);
+        var snapshot = resourceSnapshot(lease, version);
+        return new SessionResources.Snapshot(
+                snapshot.version(),
+                snapshot.values().stream()
+                        .filter(value -> scope.equals(value.namespace()))
+                        .toList());
+    }
+
     List<SessionResources.Value> checkpointResources(ThreadKey session, long position);
 
     void acceptExecutionEvent(ExecutionMessages.Event event);

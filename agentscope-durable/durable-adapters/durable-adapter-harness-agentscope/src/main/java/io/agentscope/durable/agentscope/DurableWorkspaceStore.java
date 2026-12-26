@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** Session-private Harness workspace, including atomic IO receipts and checkpoint/fork data. */
@@ -40,7 +41,7 @@ public final class DurableWorkspaceStore implements BaseStore {
     private final Supplier<String> timestamp;
     private final BackendThreadJournal log;
     private final Runnable beforeMutation;
-    private final ThreadLocal<ReadView> reads = new ThreadLocal<>();
+    private final ThreadLocal<Function<List<String>, ReadView>> reads = new ThreadLocal<>();
     private volatile SessionResources.Version currentVersion;
     private SessionResources.Version finalizationVersion;
     private ReadView finalization;
@@ -152,17 +153,39 @@ public final class DurableWorkspaceStore implements BaseStore {
 
     @Override
     public <T> T readSnapshot(Supplier<T> read) {
-        if (view() != null) return read.get();
+        return readSnapshot(read, false);
+    }
+
+    @Override
+    public <T> T readSnapshotByNamespace(Supplier<T> read) {
+        return readSnapshot(read, true);
+    }
+
+    private <T> T readSnapshot(Supplier<T> read, boolean byNamespace) {
+        if (reads.get() != null || finalizationView() != null) return read.get();
         var pinned = log == null ? null : log.workspaceVersion();
-        SessionResources.Snapshot snapshot;
-        try (var timing = PreparationTiming.start("workspace.snapshot", context.lease().turnId())) {
-            snapshot = context.resourceSnapshot(pinned == null ? currentVersion : pinned);
+        var version = pinned == null ? currentVersion : pinned;
+        if (byNamespace) {
+            // Runtime contexts and nested filesystems can select different namespaces in one read.
+            var views = new HashMap<List<String>, ReadView>();
+            reads.set(ns -> views.computeIfAbsent(List.copyOf(ns), key -> loadView(version, key)));
+        } else {
+            var full = loadView(version, null);
+            reads.set(ns -> full);
         }
-        reads.set(new ReadView(snapshot));
         try {
             return read.get();
         } finally {
             reads.remove();
+        }
+    }
+
+    private ReadView loadView(SessionResources.Version version, List<String> namespace) {
+        try (var timing = PreparationTiming.start("workspace.snapshot", context.lease().turnId())) {
+            return new ReadView(
+                    namespace == null
+                            ? context.resourceSnapshot(version)
+                            : context.resourceSnapshot(version, namespace));
         }
     }
 
@@ -176,9 +199,9 @@ public final class DurableWorkspaceStore implements BaseStore {
         finalization = null;
     }
 
-    private ReadView view() {
+    private ReadView view(List<String> namespace) {
         var snapshot = reads.get();
-        return snapshot == null ? finalizationView() : snapshot;
+        return snapshot == null ? finalizationView() : snapshot.apply(namespace);
     }
 
     private synchronized ReadView finalizationView() {
@@ -191,7 +214,7 @@ public final class DurableWorkspaceStore implements BaseStore {
             List<String> namespace, String key, JsonNode data, long position) {
         if (position > currentVersion.position())
             currentVersion = new SessionResources.Version(currentVersion.branch(), position);
-        var view = view();
+        var view = view(namespace);
         if (view != null) view.apply(namespace, key, data, position);
     }
 
@@ -253,7 +276,7 @@ public final class DurableWorkspaceStore implements BaseStore {
     }
 
     public StoreItem get(List<String> namespace, String key) {
-        var view = view();
+        var view = view(namespace);
         return view == null
                 ? item(call(Operation.GET, namespace, key, null, 0, 0, 0))
                 : item(view.get(namespace, key));
@@ -262,7 +285,7 @@ public final class DurableWorkspaceStore implements BaseStore {
     @Override
     public List<StoreItem> getMany(List<String> namespace, List<String> keys) {
         if (keys == null || keys.isEmpty()) return List.of();
-        var view = view();
+        var view = view(namespace);
         // The resource protocol only has point GETs outside an active versioned view.
         return view == null
                 ? BaseStore.super.getMany(namespace, keys)
@@ -272,7 +295,7 @@ public final class DurableWorkspaceStore implements BaseStore {
     @Override
     public List<String> listKeys(List<String> namespace, String prefix, int limit, int offset) {
         if (limit <= 0) return List.of();
-        var view = view();
+        var view = view(namespace);
         // Live SEARCH is hash-ordered; retain its early stop instead of scanning to sort it.
         return view == null
                 ? BaseStore.super.listKeys(namespace, prefix, limit, offset)
@@ -327,7 +350,7 @@ public final class DurableWorkspaceStore implements BaseStore {
     }
 
     public List<StoreItem> search(List<String> namespace, int limit, int offset) {
-        var view = view();
+        var view = view(namespace);
         if (view != null)
             return view.search(namespace, limit, offset).stream().map(this::item).toList();
         var items = new ArrayList<StoreItem>();
