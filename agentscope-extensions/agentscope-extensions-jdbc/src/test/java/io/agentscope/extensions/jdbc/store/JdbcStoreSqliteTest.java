@@ -16,19 +16,23 @@
 package io.agentscope.extensions.jdbc.store;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.extensions.jdbc.dialect.AbstractJdbcDialect;
 import io.agentscope.extensions.jdbc.dialect.vendor.SqliteDialect;
+import io.agentscope.harness.agent.filesystem.remote.RemoteFilesystem;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import javax.sql.DataSource;
@@ -55,6 +59,68 @@ class JdbcStoreSqliteTest {
                 JdbcStore.builder(dataSource)
                         .dialect(AbstractJdbcDialect.from(dataSource).build())
                         .build();
+    }
+
+    @Test
+    void directoryMoveRollsBackAllDestinationsOnCheckFailure() throws Exception {
+        try (var c = dataSource.getConnection();
+                var ddl = c.createStatement()) {
+            ddl.execute("DROP TABLE agentscope_store");
+            ddl.execute(
+                    """
+                    CREATE TABLE agentscope_store (
+                        namespace_path TEXT NOT NULL,
+                        item_key TEXT NOT NULL CHECK (length(item_key) <= 16),
+                        value_json TEXT NOT NULL, version INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                        PRIMARY KEY (namespace_path, item_key))
+                    """);
+        }
+        var ns = List.of("ws");
+        var fs = new RemoteFilesystem(store, rc -> ns, rc -> true, true);
+        for (String key : List.of("/src/a", "/src/b", "/src/longer.txt", "/archive/a")) {
+            store.put(ns, key, Map.of("content", key));
+        }
+        var before = store.search(ns, 10, 0);
+        var failure =
+                assertThrows(
+                        IllegalStateException.class,
+                        () -> fs.move(RuntimeContext.empty(), "src", "archive"));
+        assertTrue(failure.getCause().getMessage().contains("CHECK"), failure::getMessage);
+        assertEquals(before, store.search(ns, 10, 0));
+        assertTrue(fs.move(RuntimeContext.empty(), "src", "dst").isSuccess());
+        assertEquals(
+                List.of("/dst/a", "/dst/b", "/dst/longer.txt"), store.listKeys(ns, "/dst/", 10, 0));
+        assertTrue(store.listKeys(ns, "/src/", 10, 0).isEmpty());
+    }
+
+    @Test
+    void writesCommitIndependentLeasesWithAutoCommitDisabled() throws Exception {
+        DataSource leases = mock(DataSource.class);
+        when(leases.getConnection())
+                .thenAnswer(
+                        call -> {
+                            var c = dataSource.getConnection();
+                            c.setAutoCommit(false);
+                            return c;
+                        });
+        var writer = JdbcStore.builder(leases).dialect(new SqliteDialect()).build();
+        var ns = List.of("ws");
+        writer.putMany(ns, Map.of("/src/a", Map.of("v", 1)));
+        assertTrue(writer.putIfVersion(ns, "/src/b", Map.of("v", 2), 0));
+        assertTrue(writer.putIfVersion(ns, "/src/b", Map.of("v", 3), 1));
+
+        var fs = new RemoteFilesystem(writer, ns);
+        assertTrue(fs.move(RuntimeContext.empty(), "src", "dst").isSuccess());
+        // The observer uses a separate connection for every read.
+        assertEquals(List.of("/dst/a", "/dst/b"), store.listKeys(ns, "", 10, 0));
+        assertEquals(Map.of("v", 1), store.get(ns, "/dst/a").value());
+        assertEquals(Map.of("v", 3), store.get(ns, "/dst/b").value());
+        var before = store.search(ns, 10, 0);
+        var invalid = new LinkedHashMap<String, Map<String, Object>>();
+        invalid.put("/dst/a", Map.of("v", 4));
+        invalid.put("", Map.of());
+        assertThrows(IllegalArgumentException.class, () -> writer.putMany(ns, invalid));
+        assertEquals(before, store.search(ns, 10, 0));
     }
 
     @Test

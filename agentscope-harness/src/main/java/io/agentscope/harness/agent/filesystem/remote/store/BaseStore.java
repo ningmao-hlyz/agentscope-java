@@ -79,6 +79,14 @@ public interface BaseStore {
     void put(List<String> namespace, String key, Map<String, Object> value);
 
     /**
+     * Writes the given keys in iteration order. The default performs individual puts and may
+     * leave earlier writes visible on failure. Stores with transactional writes can override it.
+     */
+    default void putMany(List<String> namespace, Map<String, Map<String, Object>> values) {
+        values.forEach((key, value) -> put(namespace, key, value));
+    }
+
+    /**
      * Conditional update: stores the item only when the current stored version matches
      * {@code expectedVersion}.
      *

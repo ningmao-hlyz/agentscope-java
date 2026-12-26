@@ -788,8 +788,10 @@ public abstract class BaseSandboxFilesystem implements AbstractSandboxFilesystem
 
         ExecuteResponse result = executeSearch(runtimeContext, cmd);
         if (!result.isSuccess() || result.truncated()) {
-            return GrepResult.fail(
-                    executeFailureMessage(result, "searching", path != null ? path : "."));
+            return new GrepResult(
+                    executeFailureMessage(result, "searching", path != null ? path : "."),
+                    null,
+                    result.truncated());
         }
         String output = result.output();
 
@@ -832,8 +834,10 @@ public abstract class BaseSandboxFilesystem implements AbstractSandboxFilesystem
 
         ExecuteResponse result = executeSearch(runtimeContext, cmd);
         if (!result.isSuccess() || result.truncated()) {
-            return GlobResult.fail(
-                    executeFailureMessage(result, "globbing", path != null ? path : "/"));
+            return new GlobResult(
+                    executeFailureMessage(result, "globbing", path != null ? path : "/"),
+                    null,
+                    result.truncated());
         }
         String output = result.output();
 

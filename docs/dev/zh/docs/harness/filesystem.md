@@ -120,6 +120,9 @@ try (HarnessAgent agent = HarnessAgent.builder()
 落在本机的文件需要显式导入。构建时需要注册的子 Agent 通过 `.subagent(...)` 声明，MCP 服务和
 工具规则通过 `.toolsConfig(...)` 配置。
 
+通过 `workspaceFor(userId, sessionId)` 更新任务时，条件写入和维护登记均使用绑定身份。
+重启后，共享工作区管理器首次维护扫描就能发现这些任务。
+
 远端文件搜索区分大小写，以 `/` 分隔路径。例如，即使宿主机是 Windows，
 `glob_files` 也能找到 `knowledge/runbook:api.md`。
 
@@ -176,6 +179,17 @@ HarnessAgent agent = HarnessAgent.builder()
 即使本地没有父目录，混合模式也会在目录列表里显示已挂载的子路径。移动或递归删除目录时，
 受影响的子路径必须在同一个逻辑路由内；如果任一子树跨越挂载边界，操作会在修改文件前失败。
 Durable 工作区适配器重放旧收据时仍保留原来的变更顺序。
+
+在全远程模式的同一路由内，常规移动会在复制前校验每个目标地址。
+使用事务表时，统一 JDBC Store 在同一事务内写入所有目标键。数据库拒绝其中一项时，原有目标内容会保留。
+独立运行的 JDBC Store 需要从 DataSource 借用独占连接。即使连接池默认 `autoCommit=false`，写操作也会在返回前提交。
+调用者管理的外部事务句柄不在此接口的支持范围内。
+默认的 `BaseStore.putMany` 按迭代顺序逐键写入。后端失败时可能留下已写入的目标。
+所有复制成功后才开始清理源键。
+多键移动期间，并发写者仍可修改文件。
+
+Overlay 搜索会调用自定义层覆写的 `grep`。任一层的沙箱报告截断时，`grep` 和 `glob` 会返回对应错误。
+目录列表保留远端名称中的字面反斜杠，因此文件 `notes\` 和目录 `notes/` 均可见。
 
 `BaseStore.listKeys(namespace, prefix, limit, offset)` 列出一个命名空间内的匹配键。
 `getMany(namespace, keys)` 按请求顺序返回存在的条目。默认列键通过 `search`

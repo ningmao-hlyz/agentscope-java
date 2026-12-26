@@ -213,15 +213,27 @@ public class OverlayFilesystem implements AbstractFilesystem, WorkspaceGlob.View
         Map<String, FileInfo> merged = new LinkedHashMap<>();
         if (lowerResult.isSuccess() && lowerResult.entries() != null) {
             for (FileInfo fi : lowerResult.entries()) {
-                merged.put(FilesystemUtils.entryKey(fi.path()), fi);
+                merged.put(listingKey(lower, runtimeContext, fi), fi);
             }
         }
         if (upperResult.isSuccess() && upperResult.entries() != null) {
             for (FileInfo fi : upperResult.entries()) {
-                merged.put(FilesystemUtils.entryKey(fi.path()), fi);
+                merged.put(listingKey(upper, runtimeContext, fi), fi);
             }
         }
         return LsResult.success(new ArrayList<>(merged.values()));
+    }
+
+    private String listingKey(AbstractFilesystem layer, RuntimeContext rc, FileInfo file) {
+        String path = file.path();
+        if (path.indexOf('\\') < 0 || requiresLegacyFilesystemReplay()) {
+            return FilesystemUtils.entryKey(path);
+        }
+        // Remote ls appends a slash to directories. Backslashes in their names are literal.
+        if (file.isDirectory() && path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
+        }
+        return searchKey(layer, rc, path);
     }
 
     @Override
@@ -280,6 +292,11 @@ public class OverlayFilesystem implements AbstractFilesystem, WorkspaceGlob.View
         GrepResult upperResult = listing.result();
         GrepResult lowerResult = grepOrNothing(lower, runtimeContext, pattern, path, glob);
 
+        if (!WorkspaceGlob.replayMatching()) {
+            if (upperResult.truncated()) return upperResult;
+            if (lowerResult.truncated()) return lowerResult;
+        }
+
         if (!upperResult.isSuccess() && !lowerResult.isSuccess()) {
             return lowerResult;
         }
@@ -318,6 +335,11 @@ public class OverlayFilesystem implements AbstractFilesystem, WorkspaceGlob.View
     private GlobResult globLayers(RuntimeContext runtimeContext, String pattern, String path) {
         GlobResult upperResult = globOrNothing(upper, runtimeContext, pattern, path);
         GlobResult lowerResult = globOrNothing(lower, runtimeContext, pattern, path);
+
+        if (!WorkspaceGlob.replayMatching()) {
+            if (upperResult.truncated()) return upperResult;
+            if (lowerResult.truncated()) return lowerResult;
+        }
 
         if (!upperResult.isSuccess() && !lowerResult.isSuccess()) {
             return lowerResult;

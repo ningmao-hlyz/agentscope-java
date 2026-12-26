@@ -82,6 +82,41 @@ class FilesystemGlobTest {
     }
 
     @Test
+    void listingPreservesRemoteBackslashesInEitherLayer() {
+        var remote = new RemoteFilesystem(new InMemoryStore());
+        var empty = new RemoteFilesystem(new InMemoryStore());
+        assertTrue(remote.write(RT, "notes/child", "nested").isSuccess());
+        assertTrue(remote.write(RT, "notes\\", "literal").isSuccess());
+        var entries = remote.ls(RT, "/").entries();
+        assertEquals(2, entries.size());
+        for (var overlay :
+                List.of(OverlayFilesystem.of(remote, empty), OverlayFilesystem.of(empty, remote))) {
+            assertEquals(entries, overlay.ls(RT, "/").entries());
+        }
+    }
+
+    @Test
+    void overlayUsesCustomRemoteGrep() {
+        var upper =
+                new RemoteFilesystem(new InMemoryStore()) {
+                    @Override
+                    public GrepResult grep(
+                            RuntimeContext rc, String pattern, String path, String glob) {
+                        return super.grep(
+                                rc, pattern.toLowerCase(java.util.Locale.ROOT), path, glob);
+                    }
+                };
+        assertTrue(upper.write(RT, "guide.md", "ready").isSuccess());
+        var overlay =
+                OverlayFilesystem.of(
+                        new BakedContextFilesystem(upper, RT),
+                        new RemoteFilesystem(new InMemoryStore()));
+        var expected = upper.grep(RT, "READY", "/", "*.md");
+        assertEquals(1, expected.matches().size());
+        assertEquals(expected, overlay.grep(RT, "READY", "/", "*.md"));
+    }
+
+    @Test
     void canonicalRemoteSpellingStillMergesWithNativeBackendAliases() {
         var upper = new RemoteFilesystem(new InMemoryStore());
         assertTrue(upper.write(RT, "team/notes.md", "remote").isSuccess());

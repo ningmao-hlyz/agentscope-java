@@ -3215,10 +3215,8 @@ public class HarnessAgent implements Agent, AutoCloseable {
                                 HarnessAgentBuilderSupport.buildBakedRuntimeContext(uid, sid);
                         NamespaceFactory ctxNs =
                                 rc -> (uid == null || uid.isBlank()) ? List.of() : List.of(uid);
-                        AbstractFilesystem ctxFs =
-                                new io.agentscope.harness.agent.filesystem.BakedContextFilesystem(
-                                        sharedFilesystemRef, bakedRc);
-                        return WorkspaceManager.withNamespace(capturedWorkspace, ctxFs, ctxNs);
+                        return WorkspaceManager.withBoundContext(
+                                capturedWorkspace, sharedFilesystemRef, ctxNs, bakedRc);
                     };
 
             // ---- MessageBus / AsyncToolRegistry: workspace defaults ----

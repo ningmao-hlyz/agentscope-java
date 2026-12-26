@@ -551,6 +551,10 @@ public class RemoteFilesystem implements AbstractFilesystem, GrepListing.Source 
     @Override
     public GrepListing grepWithListing(
             RuntimeContext rc, String pattern, String path, String glob) {
+        // Subclasses may override either grep or exists. Preserve their public dispatch.
+        if (getClass() != RemoteFilesystem.class) {
+            return new GrepListing(grep(rc, pattern, path, glob), file -> exists(rc, file));
+        }
         return grepListing(rc, pattern, path, glob, true);
     }
 
@@ -868,16 +872,17 @@ public class RemoteFilesystem implements AbstractFilesystem, GrepListing.Source 
             destinations.put(source, canonicalKey(moveTarget(normTo, suffix)));
         }
         Set<String> legacyOnly = legacyOnlyKeys(ns, destinations.values().stream());
-        Set<String> targets = new LinkedHashSet<>();
+        Map<String, Map<String, Object>> targets = new LinkedHashMap<>();
         for (Map.Entry<String, StoreItem> source : sources.entrySet()) {
             String targetKey = overwriteKey(destinations.get(source.getKey()), legacyOnly);
-            put(ns, targetKey, source.getValue().value());
-            targets.add(targetKey);
+            if (validateAddresses) store.validateAddress(ns, targetKey);
+            targets.put(targetKey, source.getValue().value());
         }
+        store.putMany(ns, targets);
         // Remove both source aliases, but keep any keys now used by the destination.
         for (StoreItem item : items) {
             String sourceKey = store.normalizesKeys() ? canonicalKey(item.key()) : item.key();
-            if (!targets.contains(sourceKey)) {
+            if (!targets.containsKey(sourceKey)) {
                 store.delete(ns, item.key());
             }
         }

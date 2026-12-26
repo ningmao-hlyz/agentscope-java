@@ -53,6 +53,7 @@ import java.util.Objects;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -762,6 +763,75 @@ class RemoteOnlyWorkspaceTest {
                     "/AGENTS.md",
                     Map.of("unexpected", "invalid file envelope"));
             assertThrows(IllegalStateException.class, () -> workspace.readAgentsMd(context));
+        }
+    }
+
+    @Test
+    void boundTaskWritersMergeConflictsAndRegisterTheirMaintenanceScope() throws Exception {
+        var reads = new AtomicInteger();
+        var bothRead = new CyclicBarrier(2);
+        var store =
+                new InMemoryStore() {
+                    @Override
+                    public StoreItem get(List<String> namespace, String key) {
+                        var item = super.get(namespace, key);
+                        if ("/thread.json".equals(key) && reads.incrementAndGet() <= 2) {
+                            try {
+                                bothRead.await(10, TimeUnit.SECONDS);
+                            } catch (Exception e) {
+                                throw new AssertionError(e);
+                            }
+                        }
+                        return item;
+                    }
+                };
+        var caller = context("other");
+        var alice = context("alice");
+        var pool = Executors.newFixedThreadPool(2);
+        try (var first = build(store, new ArrayList<>());
+                var second = build(store, new ArrayList<>())) {
+            var left = first.workspaceFor("alice", "thread");
+            var right = second.workspaceFor("alice", "thread");
+            var one =
+                    pool.submit(
+                            () ->
+                                    left.writeTaskRecord(
+                                            caller,
+                                            "remote",
+                                            "thread",
+                                            new TaskRecord(
+                                                    "one", "worker", "remote", "thread", null)));
+            var two =
+                    pool.submit(
+                            () ->
+                                    right.writeTaskRecord(
+                                            caller,
+                                            "remote",
+                                            "thread",
+                                            new TaskRecord(
+                                                    "two", "worker", "remote", "thread", null)));
+            one.get(15, TimeUnit.SECONDS);
+            two.get(15, TimeUnit.SECONDS);
+            assertTrue(reads.get() >= 2);
+            assertEquals(
+                    first.getWorkspaceManager().taskStorageNamespace(alice, "remote", "thread"),
+                    left.taskStorageNamespace(caller, "remote", "thread"));
+        } finally {
+            pool.shutdownNow();
+        }
+        try (var restored = build(store, new ArrayList<>())) {
+            var manager = restored.getWorkspaceManager();
+            var records = manager.listTaskRecordsForMaintenance("remote");
+            assertEquals(
+                    List.of("one", "two"),
+                    records.stream().map(scoped -> scoped.record().getTaskId()).sorted().toList());
+            assertTrue(
+                    records.stream()
+                            .allMatch(scoped -> "alice".equals(scoped.context().getUserId())));
+            assertTrue(
+                    restored.workspaceFor("other", "thread")
+                            .listTaskRecordsForMaintenance("remote")
+                            .isEmpty());
         }
     }
 

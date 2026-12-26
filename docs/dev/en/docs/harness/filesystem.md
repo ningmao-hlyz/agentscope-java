@@ -132,6 +132,10 @@ remote scope before the call, for example with
 to be local, such as `notes/a.md`, explicitly. Register build-time subagents with `.subagent(...)`
 and configure MCP servers and tool rules with `.toolsConfig(...)`.
 
+Task updates through `workspaceFor(userId, sessionId)` use the bound identity for both
+conditional writes and maintenance registration. After a restart the shared workspace manager
+can discover those tasks on its first maintenance scan.
+
 Remote file search matches keys case-sensitively with `/` as the separator. For example,
 `glob_files` can find `knowledge/runbook:api.md` even on a Windows host.
 
@@ -197,6 +201,18 @@ Hybrid directory listings expose registered child mounts even when there is no l
 directory. A directory move or recursive delete must stay within one logical route, including
 all affected descendants. If a tree crosses a mount boundary, the operation fails before changing
 files. Durable workspace adapters retain historical mutation order when replaying receipts.
+
+For ordinary moves within a remote-only route, the filesystem validates every destination address
+before copying. On a transactional table, the unified JDBC store writes all destinations in one
+transaction. A constraint failure preserves existing targets. Supply a DataSource that lends the
+standalone store independent connections. The store commits its writes before returning, including
+when the pool defaults to `autoCommit=false`. Caller-managed transaction handles are unsupported. The default `BaseStore.putMany` writes keys in
+iteration order and may leave earlier destination writes visible on a backend failure.
+Source cleanup starts after all copies succeed. A multi-key move does not isolate concurrent writers.
+
+An overlay calls a custom layer's `grep` implementation and preserves a sandbox truncation error
+from either search layer (`grep` or `glob`). Directory listings preserve literal backslashes
+in remote names, so the file `notes\` and the directory `notes/` are both visible.
 
 `BaseStore.listKeys(namespace, prefix, limit, offset)` lists keys in one namespace.
 `getMany(namespace, keys)` returns existing items in the requested order. The default

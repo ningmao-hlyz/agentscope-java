@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.harness.agent.filesystem.OverlayFilesystem;
 import io.agentscope.harness.agent.filesystem.model.EditResult;
 import io.agentscope.harness.agent.filesystem.model.ExecuteResponse;
 import io.agentscope.harness.agent.filesystem.model.FileDownloadResponse;
@@ -35,6 +36,8 @@ import io.agentscope.harness.agent.filesystem.model.GrepResult;
 import io.agentscope.harness.agent.filesystem.model.LsResult;
 import io.agentscope.harness.agent.filesystem.model.ReadResult;
 import io.agentscope.harness.agent.filesystem.model.WriteResult;
+import io.agentscope.harness.agent.filesystem.remote.RemoteFilesystem;
+import io.agentscope.harness.agent.filesystem.remote.store.InMemoryStore;
 import io.agentscope.harness.agent.filesystem.util.FilesystemUtils;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -99,6 +102,24 @@ class BaseSandboxFilesystemTest {
                                             .contains("truncated")),
                     () -> assertFalse(fs.read(RT, "/workspace/a.txt", 0, 10).isSuccess()),
                     () -> assertFalse(fs.read(RT, "/workspace/a.png", 0, 10).isSuccess()));
+        }
+
+        @Test
+        void truncatedSearchSurvivesEitherOverlayLayer() {
+            var partial = new FixedResponseFilesystem(new ExecuteResponse("partial", 0, true));
+            var complete = new RemoteFilesystem(new InMemoryStore());
+            assertTrue(complete.write(RT, "workspace/a.txt", "needle").isSuccess());
+            for (var overlay :
+                    List.of(
+                            OverlayFilesystem.of(partial, complete),
+                            OverlayFilesystem.of(complete, partial))) {
+                assertEquals(
+                        partial.glob(RT, "*.txt", "/workspace"),
+                        overlay.glob(RT, "*.txt", "/workspace"));
+                assertEquals(
+                        partial.grep(RT, "needle", "/workspace", null),
+                        overlay.grep(RT, "needle", "/workspace", null));
+            }
         }
 
         @Test

@@ -31,6 +31,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.harness.agent.filesystem.AbstractFilesystem;
+import io.agentscope.harness.agent.filesystem.BakedContextFilesystem;
 import io.agentscope.harness.agent.filesystem.CompositeFilesystem;
 import io.agentscope.harness.agent.filesystem.OverlayFilesystem;
 import io.agentscope.harness.agent.filesystem.RoutedSandboxFilesystem;
@@ -62,6 +63,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -140,6 +142,8 @@ public class WorkspaceManager implements AutoCloseable {
 
     private final Path workspace;
     private final AbstractFilesystem filesystem;
+    private final AbstractFilesystem taskRoutes;
+    private final RuntimeContext boundContext;
     private final NamespaceFactory namespaceFactory;
     private final WorkspaceIndex legacyIndex;
 
@@ -170,11 +174,35 @@ public class WorkspaceManager implements AutoCloseable {
             AbstractFilesystem filesystem,
             WorkspaceIndex index,
             NamespaceFactory namespaceFactory) {
+        this(workspace, filesystem, index, namespaceFactory, null);
+    }
+
+    /** Creates a view whose file operations and task metadata use the supplied identity. */
+    public static WorkspaceManager withBoundContext(
+            Path workspace,
+            AbstractFilesystem filesystem,
+            NamespaceFactory namespaceFactory,
+            RuntimeContext context) {
+        return new WorkspaceManager(
+                workspace, filesystem, null, namespaceFactory, Objects.requireNonNull(context));
+    }
+
+    private WorkspaceManager(
+            Path workspace,
+            AbstractFilesystem filesystem,
+            WorkspaceIndex index,
+            NamespaceFactory namespaceFactory,
+            RuntimeContext boundContext) {
         if (workspace == null && filesystem == null) {
             throw new IllegalArgumentException("A workspace or filesystem is required");
         }
         this.workspace = workspace;
-        this.filesystem = filesystem;
+        this.taskRoutes = filesystem;
+        this.boundContext = boundContext;
+        this.filesystem =
+                boundContext == null
+                        ? filesystem
+                        : new BakedContextFilesystem(filesystem, boundContext);
         this.namespaceFactory = namespaceFactory;
         this.legacyIndex = index;
     }
@@ -650,7 +678,7 @@ public class WorkspaceManager implements AutoCloseable {
     }
 
     private AbstractFilesystem taskFilesystem(String rel) {
-        AbstractFilesystem fs = filesystem;
+        AbstractFilesystem fs = taskRoutes;
         while (fs != null) {
             if (fs instanceof CompositeFilesystem composite) {
                 fs = composite.filesystemFor(rel);
@@ -685,7 +713,8 @@ public class WorkspaceManager implements AutoCloseable {
         if (fs == null || fs instanceof SandboxBackedFilesystem) {
             return List.of();
         }
-        RuntimeContext context = rc != null ? rc : RuntimeContext.empty();
+        RuntimeContext context =
+                boundContext != null ? boundContext : rc != null ? rc : RuntimeContext.empty();
         if (fs instanceof RemoteFilesystem remote) {
             return remote.storageNamespace(context);
         }
@@ -701,7 +730,7 @@ public class WorkspaceManager implements AutoCloseable {
         RemoteFilesystem remote = taskRemoteFilesystem(taskRecordPath(agentId, "_"));
         if (remote != null) {
             try {
-                remote.registerTaskScope(rc, agentId);
+                remote.registerTaskScope(boundContext != null ? boundContext : rc, agentId);
             } catch (Exception e) {
                 // Preserve best-effort persistence; subsequent reads/writes retry registration.
                 log.warn(
@@ -723,9 +752,11 @@ public class WorkspaceManager implements AutoCloseable {
     public Collection<ScopedTaskRecord> listTaskRecordsForMaintenance(String agentId) {
         RemoteFilesystem remote = taskRemoteFilesystem(taskRecordPath(agentId, "_"));
         List<RuntimeContext> contexts =
-                remote == null
-                        ? List.of(RuntimeContext.empty())
-                        : remote.taskMaintenanceContexts(agentId);
+                boundContext != null
+                        ? List.of(boundContext)
+                        : remote == null
+                                ? List.of(RuntimeContext.empty())
+                                : remote.taskMaintenanceContexts(agentId);
         List<ScopedTaskRecord> records = new ArrayList<>();
         for (RuntimeContext context : contexts) {
             for (TaskRecord record : listAllTaskRecords(context, agentId, null)) {
