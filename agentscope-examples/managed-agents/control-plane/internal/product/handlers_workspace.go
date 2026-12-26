@@ -327,7 +327,7 @@ func (s *Server) workspaceWriteFile(c *gin.Context) {
 		return
 	}
 	scopeType, scopeID := a.resolveDefinitionScope()
-	if err := s.writeDraftFile(c.Request.Context(), owner, scopeType, scopeID, rel, req.Content, ws); err != nil {
+	if err := s.writeDraftFile(c.Request.Context(), owner, scopeType, scopeID, rel, req.Content, ws, "", false); err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -336,7 +336,7 @@ func (s *Server) workspaceWriteFile(c *gin.Context) {
 
 func (s *Server) workspaceCreateFile(c *gin.Context) {
 	owner := currentResourceOwner(c)
-	ws, _, err := s.resolveAgentWorkspace(c.Request.Context(), owner, c.Param("id"))
+	ws, agent, err := s.resolveAgentWorkspace(c.Request.Context(), owner, c.Param("id"))
 	if err != nil {
 		writeErr(c, http.StatusNotFound, "agent not found")
 		return
@@ -363,13 +363,16 @@ func (s *Server) workspaceCreateFile(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_ = f.Close()
-	c.Status(http.StatusNoContent)
+	if err := f.Close(); err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.finishDiskFileRestore(c, agent, c.Query("path"))
 }
 
 func (s *Server) workspaceMoveFile(c *gin.Context) {
 	owner := currentResourceOwner(c)
-	ws, _, err := s.resolveAgentWorkspace(c.Request.Context(), owner, c.Param("id"))
+	ws, agent, err := s.resolveAgentWorkspace(c.Request.Context(), owner, c.Param("id"))
 	if err != nil {
 		writeErr(c, http.StatusNotFound, "agent not found")
 		return
@@ -398,6 +401,10 @@ func (s *Server) workspaceMoveFile(c *gin.Context) {
 	}
 	if err := os.Rename(from, to); err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if info, err := os.Lstat(to); err == nil && info.Mode().IsRegular() {
+		s.finishDiskFileRestore(c, agent, req.To)
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -430,7 +437,7 @@ func (s *Server) workspaceDeleteFile(c *gin.Context) {
 
 func (s *Server) workspaceUpload(c *gin.Context) {
 	owner := currentResourceOwner(c)
-	ws, _, err := s.resolveAgentWorkspace(c.Request.Context(), owner, c.Param("id"))
+	ws, agent, err := s.resolveAgentWorkspace(c.Request.Context(), owner, c.Param("id"))
 	if err != nil {
 		writeErr(c, http.StatusNotFound, "agent not found")
 		return
@@ -460,10 +467,27 @@ func (s *Server) workspaceUpload(c *gin.Context) {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
-	defer dst.Close()
-	if _, err := io.Copy(dst, src); err != nil {
+	_, copyErr := io.Copy(dst, src)
+	if err := errors.Join(copyErr, dst.Close()); err != nil {
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
+	}
+	s.finishDiskFileRestore(c, agent, c.Query("path"))
+}
+
+func (s *Server) finishDiskFileRestore(c *gin.Context, agent agentRow, rel string) {
+	// A successful disk write makes this private file readable again.
+	// Managed child definitions retain their deletion history for legacy import.
+	scopeType, scopeID := agent.resolveDefinitionScope()
+	if _, child := subagentFileName(rel); scopeType == scopeTypeAgent && !child {
+		path, _ := cleanRelPath(rel) // The caller validated the path with joinWorkspace.
+		_, err := s.db.Pool.Exec(c.Request.Context(), `DELETE FROM workspace_files
+			WHERE owner_id=$1 AND scope_type=$2 AND scope_id=$3 AND path=$4`,
+			agent.OwnerID, deletedDraftScope(scopeType), scopeID, path)
+		if err != nil {
+			writeErr(c, http.StatusInternalServerError, "file restored on disk but clearing its deletion marker failed: "+err.Error())
+			return
+		}
 	}
 	c.Status(http.StatusNoContent)
 }

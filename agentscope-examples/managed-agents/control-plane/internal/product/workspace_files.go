@@ -210,13 +210,20 @@ func saveDraftRow(ctx context.Context, tx pgx.Tx, owner, scopeType, scopeID, pat
 	return err
 }
 
-func (s *Server) writeDraftFile(ctx context.Context, owner, scopeType, scopeID, rel, content, disk string) error {
+func (s *Server) writeDraftFile(ctx context.Context, owner, scopeType, scopeID, rel, content, disk, expectedRevision string, createOnly bool) error {
 	path, err := cleanRelPath(rel)
 	if err != nil || path == "" {
 		return errPathTraversal
 	}
-	return s.mutateDraftFile(ctx, owner, scopeType, scopeID, path, disk, "", func(tx pgx.Tx, _ *string) (*string, error) {
-		return &content, saveDraftRow(ctx, tx, owner, scopeType, scopeID, path, content, false)
+	if name, child := subagentFileName(path); child && (createOnly || expectedRevision != "") {
+		// Both editing routes must respect legacy children and the same Markdown preconditions.
+		_, err := s.persistSubagent(ctx, subagentUpsertReq{
+			Markdown: &content, CreateOnly: createOnly, ExpectedRevision: expectedRevision,
+		}, owner, scopeType, scopeID, name, disk, false)
+		return err
+	}
+	return s.mutateDraftFile(ctx, owner, scopeType, scopeID, path, disk, expectedRevision, func(tx pgx.Tx, _ *string) (*string, error) {
+		return &content, saveDraftRow(ctx, tx, owner, scopeType, scopeID, path, content, createOnly)
 	})
 }
 

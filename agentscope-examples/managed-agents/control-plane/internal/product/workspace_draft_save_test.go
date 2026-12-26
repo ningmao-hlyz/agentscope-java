@@ -15,7 +15,9 @@
 package product
 
 import (
+	"bytes"
 	"context"
+	"mime/multipart"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -375,6 +377,55 @@ func TestWorkspaceDraftConditionalSaves(t *testing.T) {
 		}
 		call(t, "GET", base, nil, 404)
 	})
+	for _, operation := range []string{"create", "upload", "move"} {
+		t.Run("restore deleted private file by "+operation, func(t *testing.T) {
+			const base = "/api/agents/agent/workspace"
+			path := "restored-" + operation + ".txt"
+			file := base + "/file?path=" + path
+			call(t, "PUT", file, gin.H{"content": "previous draft"}, 204)
+			call(t, "DELETE", file, nil, 204)
+			call(t, "GET", file, nil, 404)
+
+			if operation == "create" {
+				call(t, "POST", file, nil, 204)
+				if read := request("GET", file, nil); read.Code != 200 || read.Body.Len() != 0 {
+					t.Fatalf("read recreated file: %d %q", read.Code, read.Body.String())
+				}
+				return
+			}
+
+			destination := path
+			if operation == "move" {
+				destination = "incoming.txt"
+			}
+			const replacement = "new\x00bytes\r\n"
+			var body bytes.Buffer
+			form := multipart.NewWriter(&body)
+			part, err := form.CreateFormFile("file", "notes.txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = part.Write([]byte(replacement)); err != nil {
+				t.Fatal(err)
+			}
+			if err = form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest("POST", base+"/upload?path="+destination, &body)
+			req.Header.Set("Content-Type", form.FormDataContentType())
+			resp := httptest.NewRecorder()
+			router.ServeHTTP(resp, req)
+			if resp.Code != 204 {
+				t.Fatalf("upload: %d %s", resp.Code, resp.Body.String())
+			}
+			if operation == "move" {
+				call(t, "POST", base+"/file/move", gin.H{"from": destination, "to": path}, 204)
+			}
+			if read := request("GET", file, nil); read.Code != 200 || read.Body.String() != replacement {
+				t.Fatalf("read after %s: %d %q", operation, read.Code, read.Body.String())
+			}
+		})
+	}
 	t.Run("canonical on disk wins over older layout at import", func(t *testing.T) {
 		const base = "/api/agents/agent/workspace"
 		disk, _, err := s.resolveAgentWorkspace(t.Context(), owner, "agent")
@@ -604,4 +655,37 @@ func TestWorkspaceDraftConditionalSaves(t *testing.T) {
 		}
 	})
 
+	t.Run("raw files preserve the opened revision", func(t *testing.T) {
+		for _, file := range []string{"notes/plan.md", "subagents/raw-condition.md"} {
+			endpoint := path + "/file"
+			read := endpoint + "?path=" + file
+			original := "first\r\n正文  \n"
+			created := call(t, "PUT", endpoint, gin.H{"path": file, "content": original, "createOnly": true}, 200)
+			revision := contentDigest(original)
+			if created["revision"] != revision || call(t, "GET", read, nil, 200)["revision"] != revision {
+				t.Fatal("missing revision for", file)
+			}
+			call(t, "PUT", endpoint, gin.H{"path": file, "content": "", "createOnly": true}, 409)
+			updated := call(t, "PUT", endpoint, gin.H{"path": file, "content": "", "expectedRevision": revision}, 200)
+			if updated["revision"] != contentDigest("") {
+				t.Fatal(updated)
+			}
+			call(t, "PUT", endpoint, gin.H{"path": file, "content": "stale", "expectedRevision": revision}, 409)
+			call(t, "DELETE", read+"&expectedRevision="+revision, nil, 409)
+			for _, invalid := range []any{"", nil, true} {
+				call(t, "PUT", endpoint, gin.H{"path": file, "content": "invalid", "expectedRevision": invalid}, 400)
+			}
+			call(t, "PUT", endpoint, gin.H{"path": file, "content": "invalid", "createOnly": true, "expectedRevision": updated["revision"]}, 400)
+			if got := call(t, "GET", read, nil, 200); got["content"] != "" || got["revision"] != updated["revision"] {
+				t.Fatal(got)
+			}
+			legacy := call(t, "PUT", endpoint, gin.H{"path": file, "content": "legacy"}, 200)
+			if len(legacy) != 1 || legacy["path"] != file {
+				t.Fatal(legacy)
+			}
+			call(t, "DELETE", read+"&expectedRevision="+contentDigest("legacy"), nil, 204)
+			call(t, "PUT", endpoint, gin.H{"path": file, "content": "late", "expectedRevision": contentDigest("legacy")}, 409)
+			call(t, "GET", read, nil, 404)
+		}
+	})
 }

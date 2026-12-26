@@ -399,7 +399,7 @@ func (s *Server) wsReadFile(c *gin.Context) {
 		writeErr(c, http.StatusNotFound, "file not found")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"path": path, "content": content})
+	c.JSON(http.StatusOK, gin.H{"path": path, "content": content, "revision": contentDigest(content)})
 }
 
 func (s *Server) wsWriteFile(c *gin.Context) {
@@ -410,20 +410,42 @@ func (s *Server) wsWriteFile(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Path    string `json:"path"`
-		Content string `json:"content"`
+		Path             string          `json:"path"`
+		Content          string          `json:"content"`
+		CreateOnly       bool            `json:"createOnly"`
+		ExpectedRevision json.RawMessage `json:"expectedRevision"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.Path == "" {
 		writeErr(c, http.StatusBadRequest, "path required")
 		return
 	}
+	var revision string
+	if req.ExpectedRevision != nil && (req.CreateOnly || json.Unmarshal(req.ExpectedRevision, &revision) != nil || revision == "") {
+		writeErr(c, http.StatusBadRequest, "use createOnly or a nonempty expectedRevision")
+		return
+	}
 	disk := s.workspaceDiskRoot(owner, id)
-	if err := s.writeDraftFile(c.Request.Context(), owner, scopeTypeWorkspace, id, req.Path, req.Content, disk); err != nil {
+	err := s.writeDraftFile(c.Request.Context(), owner, scopeTypeWorkspace, id, req.Path, req.Content, disk, revision, req.CreateOnly)
+	switch {
+	case errors.Is(err, errSubagentExists), errors.Is(err, errSubagentChanged):
+		writeErr(c, http.StatusConflict, "Workspace file changed. Reload the file before saving.")
+		return
+	case errors.Is(err, errPathTraversal), errors.Is(err, errSubagentPath):
+		writeErr(c, http.StatusBadRequest, err.Error())
+		return
+	case errors.Is(err, pgx.ErrNoRows):
+		writeErr(c, http.StatusNotFound, "workspace not found")
+		return
+	case err != nil:
 		writeErr(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.rematerializeLinkedAgents(c.Request.Context(), owner, id)
-	c.JSON(http.StatusOK, gin.H{"path": req.Path})
+	response := gin.H{"path": req.Path}
+	if req.CreateOnly || revision != "" {
+		response["revision"] = contentDigest(req.Content)
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func (s *Server) wsDeleteFile(c *gin.Context) {
