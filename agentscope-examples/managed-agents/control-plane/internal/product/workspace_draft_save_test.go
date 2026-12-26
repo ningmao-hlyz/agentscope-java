@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -688,4 +689,51 @@ func TestWorkspaceDraftConditionalSaves(t *testing.T) {
 			call(t, "GET", read, nil, 404)
 		}
 	})
+}
+
+func TestStageDraftMirrorPreservesFileMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX group permissions")
+	}
+	// A shared workspace may make files group-writable after creation.
+	full := filepath.Join(t.TempDir(), "report.md")
+	if err := os.WriteFile(full, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const mode = 0o664
+	if err := os.Chmod(full, mode); err != nil {
+		t.Fatal(err)
+	}
+
+	content := "updated"
+	staged, err := stageDraftMirror(full, &content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != mode {
+		t.Fatalf("replacement mode = %04o, want %04o", got, mode)
+	}
+}
+
+func TestStageDraftMirrorRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "report.md")
+	if err := os.WriteFile(target, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.md")
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create test symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	content := "updated"
+	if _, err := stageDraftMirror(link, &content); err == nil {
+		t.Fatal("expected staging to reject a symbolic link")
+	}
 }

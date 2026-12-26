@@ -97,7 +97,8 @@ func subagentFileName(relPath string) (string, bool) {
 // Stage beside the destination for rename. Hidden staging names are never imported.
 func stageDraftMirror(full string, content *string) (string, error) {
 	mode := os.FileMode(0644)
-	if st, err := os.Stat(full); err == nil {
+	st, err := os.Lstat(full)
+	if err == nil {
 		if !st.Mode().IsRegular() {
 			return "", errors.New("draft mirror is not a regular file")
 		}
@@ -116,8 +117,14 @@ func stageDraftMirror(full string, content *string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, writeErr := f.WriteString(*content)
-	if err = errors.Join(writeErr, f.Close()); err != nil {
+	_, err = f.WriteString(*content)
+	if err == nil && st != nil {
+		// OpenFile applies the umask even when replacing an existing mirror.
+		if info, statErr := f.Stat(); statErr != nil || info.Mode().Perm() != mode {
+			err = f.Chmod(mode)
+		}
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
 		_ = os.Remove(tmp)
 		return "", err
 	}
