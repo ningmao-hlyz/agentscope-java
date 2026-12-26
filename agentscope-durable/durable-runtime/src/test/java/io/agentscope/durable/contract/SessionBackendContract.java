@@ -2551,6 +2551,13 @@ public abstract class SessionBackendContract {
         backend.release(lease, Duration.ZERO);
         var replacement = claim();
         assertEquals(snapshot, backend.resourceSnapshot(replacement, snapshot.version()));
+        assertEquals(
+                snapshot,
+                backend.resourceSnapshot(replacement, snapshot.version(), List.of("workspace")));
+        assertEquals(
+                new SessionResources.Snapshot(snapshot.version(), List.of()),
+                backend.resourceSnapshot(
+                        replacement, snapshot.version(), List.of("workspace", "child")));
         assertEquals("original", snapshot.values().get(0).value().path("text").asText());
         assertEquals(
                 "changed",

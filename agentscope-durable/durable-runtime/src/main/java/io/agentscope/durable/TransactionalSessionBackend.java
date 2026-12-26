@@ -4186,6 +4186,17 @@ public final class TransactionalSessionBackend implements SessionBackend {
     @Override
     public SessionResources.Snapshot resourceSnapshot(
             Lease lease, SessionResources.Version requested) {
+        return snapshot(lease, requested, null);
+    }
+
+    @Override
+    public SessionResources.Snapshot resourceSnapshot(
+            Lease lease, SessionResources.Version requested, List<String> namespace) {
+        return snapshot(lease, requested, List.copyOf(namespace));
+    }
+
+    private SessionResources.Snapshot snapshot(
+            Lease lease, SessionResources.Version requested, List<String> namespace) {
         var stored =
                 inspect(
                         lease.thread(),
@@ -4202,11 +4213,13 @@ public final class TransactionalSessionBackend implements SessionBackend {
                                         "Resource snapshot is ahead of the Thread");
                             if (requested != null && !requested.equals(current))
                                 return new SessionResources.Snapshot(
-                                        requested, historicalResources(s, requested));
+                                        requested, historicalResources(s, requested, namespace));
                             var values = new ArrayList<SessionResources.Value>();
+                            String prefix =
+                                    namespace == null ? "resource:" : resourcePrefix(namespace);
                             String after = null;
                             while (true) {
-                                var page = s.threadTx.parts("resource:", after, 256);
+                                var page = s.threadTx.parts(prefix, after, 256);
                                 for (var part : page)
                                     values.add(
                                             DurableJson.convert(
@@ -4224,7 +4237,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
     }
 
     private static List<SessionResources.Value> historicalResources(
-            State state, SessionResources.Version version) {
+            State state, SessionResources.Version version, List<String> namespace) {
         var values = new LinkedHashMap<String, SessionResources.Value>();
         String prefix = "resource-history:" + version.branch() + ":";
         String after = null;
@@ -4240,7 +4253,9 @@ public final class TransactionalSessionBackend implements SessionBackend {
                     throw error(
                             DurableException.Code.INCOMPATIBLE,
                             "Resource history is discontinuous");
+                after = part.key();
                 var entry = DurableJson.convert(part.value(), ResourceChange.class);
+                if (namespace != null && !namespace.equals(entry.namespace())) continue;
                 var key = resourceKey(entry.namespace(), entry.key());
                 if (entry.value() == null || entry.value().isNull()) values.remove(key);
                 else
@@ -4251,7 +4266,6 @@ public final class TransactionalSessionBackend implements SessionBackend {
                                     entry.key(),
                                     entry.value(),
                                     entry.version()));
-                after = part.key();
             }
         }
         return List.copyOf(values.values());
@@ -4267,7 +4281,8 @@ public final class TransactionalSessionBackend implements SessionBackend {
                             return historicalResources(
                                     s,
                                     new SessionResources.Version(
-                                            checkpoint.branch(), checkpoint.resourcePosition()));
+                                            checkpoint.branch(), checkpoint.resourcePosition()),
+                                    null);
                         });
         return values.stream().map(value -> hydrateResource(session.session(), value)).toList();
     }

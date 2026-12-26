@@ -336,6 +336,12 @@ public final class HarnessContext {
         return backend.resourceSnapshot(lease, version);
     }
 
+    public SessionResources.Snapshot resourceSnapshot(
+            SessionResources.Version version, List<String> namespace) {
+        check();
+        return backend.resourceSnapshot(lease, version, namespace);
+    }
+
     /** Stop this native attempt; the runtime releases ownership and recovery reads committed state. */
     public void stop() {
         stopped.set(true);
