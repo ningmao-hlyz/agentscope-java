@@ -14,7 +14,7 @@
 ```sh
 git clone --branch test/4731-service-replica-failover https://github.com/ningmao-hlyz/agentscope-java.git agentscope-java-source
 git -C agentscope-java-source switch --detach f8815dbdadb596d28899a168236a96af38979243
-git clone --branch handoff/4731-service-durable --single-branch https://github.com/ningmao-hlyz/agentscope-java.git agentscope-java-handoff
+git clone --branch handoff-4731-service-durable --single-branch https://github.com/ningmao-hlyz/agentscope-java.git agentscope-java-handoff
 ```
 
 构建完成并准备好本地后端后，从这两个目录的父目录运行（下方 DSN、地址按本机设置替换）：
