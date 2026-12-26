@@ -252,6 +252,8 @@ var backend = PostgresBackend.builder()
 
 旧版若已停在 `external_execution`，审批和回填可能共用同一个 interaction ID 和等待键。升级后重新读取待答交互，用该 ID 和新的应答 requestId 提交实际工具输出。已持久化的 `confirmation.applied` 标识先前的审批决定。重试原审批请求会返回原回执。新版发起的两阶段交互各自拥有公开 interaction ID。
 
+旧共享 ID 收到裸布尔值时会拒绝应答。需要回填布尔结果时，请用显式 `tool_response` 的文本块提交 `true` 或 `false`。
+
 启用长 ID 或审批后的人工工具回填前，先排空旧版 Java Brain 和 API/backend 副本。例如新版已在 `interaction-ref:…` 下受理工具输出。旧版 adapter 重开后仍可能等待 `interaction:call-1`，使调用 `call-1` 的实际输出无法应用。旧版 backend 也可能在用长应答 requestId 生成事件 ID 时失败。审批通过后用当前 `external_execution` 的 interaction ID 回填工具输出。两个阶段保留同一个 provider call ID。
 
 降级前先在新版副本上完成受影响的 Turn，或恢复一致的升级前备份。排空后仍可能有 Turn 在等待应答。把存储交回旧二进制前应检查待答交互。
