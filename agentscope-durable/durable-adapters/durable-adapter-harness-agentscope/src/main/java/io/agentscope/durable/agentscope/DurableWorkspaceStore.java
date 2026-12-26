@@ -21,6 +21,7 @@ import io.agentscope.durable.DurableJson;
 import io.agentscope.durable.HarnessContext;
 import io.agentscope.durable.SessionResources;
 import io.agentscope.durable.SessionResources.Operation;
+import io.agentscope.durable.SessionResources.Request;
 import io.agentscope.harness.agent.filesystem.remote.store.BaseStore;
 import io.agentscope.harness.agent.filesystem.remote.store.StoreItem;
 import java.util.ArrayList;
@@ -69,8 +70,6 @@ public final class DurableWorkspaceStore implements BaseStore {
 
         synchronized List<SessionResources.Value> getMany(
                 List<String> namespace, List<String> keys) {
-            if (keys.stream().anyMatch(Objects::isNull))
-                throw new IllegalArgumentException("key must not be null");
             return keys.stream().map(key -> get(namespace, key)).filter(Objects::nonNull).toList();
         }
 
@@ -81,13 +80,13 @@ public final class DurableWorkspaceStore implements BaseStore {
 
         synchronized List<SessionResources.Value> search(
                 List<String> namespace, int limit, int offset) {
+            if (limit == 0) return List.of();
             return page(namespace, "", limit, offset).stream()
                     .map(name -> values.get(new Key(namespace, name)))
                     .toList();
         }
 
         private List<String> page(List<String> namespace, String prefix, int limit, int offset) {
-            if (offset < 0 || limit < 0) throw new IllegalArgumentException("Invalid pagination");
             var listing = listings.get(namespace);
             if (listing == null || !listing.prefix().equals(prefix)) {
                 var names =
@@ -220,10 +219,9 @@ public final class DurableWorkspaceStore implements BaseStore {
         finalization = null;
     }
 
-    private ReadView view(List<String> namespace) {
+    private Function<List<String>, ReadView> pinnedViews() {
         var snapshot = reads.get();
-        if (snapshot == null) snapshot = finalization;
-        return snapshot == null ? null : snapshot.apply(namespace);
+        return snapshot == null ? finalization : snapshot;
     }
 
     private void observeMutation(List<String> namespace, String key, JsonNode data, long position) {
@@ -231,8 +229,8 @@ public final class DurableWorkspaceStore implements BaseStore {
             if (position > currentVersion.position())
                 currentVersion = new SessionResources.Version(currentVersion.branch(), position);
         }
-        var view = view(namespace);
-        if (view != null) view.apply(namespace, key, data, position);
+        var views = pinnedViews();
+        if (views != null) views.apply(namespace).apply(namespace, key, data, position);
     }
 
     private JsonNode call(
@@ -293,31 +291,33 @@ public final class DurableWorkspaceStore implements BaseStore {
     }
 
     public StoreItem get(List<String> namespace, String key) {
-        var view = view(namespace);
-        return view == null
-                ? item(call(Operation.GET, namespace, key, null, 0, 0, 0))
-                : item(view.get(namespace, key));
+        var views = pinnedViews();
+        if (views == null) return item(call(Operation.GET, namespace, key, null, 0, 0, 0));
+        var scope = Request.checkedNamespace(namespace);
+        return item(views.apply(scope).get(scope, key));
     }
 
     @Override
     public List<StoreItem> getMany(List<String> namespace, List<String> keys) {
         if (keys == null || keys.isEmpty()) return List.of();
-        var view = view(namespace);
+        var views = pinnedViews();
         // The resource protocol only has point GETs outside an active versioned view.
-        return view == null
-                ? BaseStore.super.getMany(namespace, keys)
-                : view.getMany(namespace, keys).stream().map(this::item).toList();
+        if (views == null) return BaseStore.super.getMany(namespace, keys);
+        if (keys.stream().anyMatch(Objects::isNull))
+            throw new IllegalArgumentException("key must not be null");
+        var scope = Request.checkedNamespace(namespace);
+        return views.apply(scope).getMany(scope, keys).stream().map(this::item).toList();
     }
 
     @Override
     public List<String> listKeys(List<String> namespace, String prefix, int limit, int offset) {
         if (limit <= 0) return List.of();
-        var view = view(namespace);
+        var views = pinnedViews();
         // Live SEARCH is hash-ordered; retain its early stop instead of scanning to sort it.
-        return view == null
-                ? BaseStore.super.listKeys(namespace, prefix, limit, offset)
-                : view.listKeys(
-                        namespace, prefix == null ? "" : prefix, limit, Math.max(offset, 0));
+        if (views == null) return BaseStore.super.listKeys(namespace, prefix, limit, offset);
+        var scope = Request.checkedNamespace(namespace);
+        return views.apply(scope)
+                .listKeys(scope, prefix == null ? "" : prefix, limit, Math.max(offset, 0));
     }
 
     public void put(List<String> namespace, String key, Map<String, Object> value) {
@@ -367,12 +367,16 @@ public final class DurableWorkspaceStore implements BaseStore {
     }
 
     public List<StoreItem> search(List<String> namespace, int limit, int offset) {
-        var view = view(namespace);
-        if (view != null)
-            return view.search(namespace, limit, offset).stream().map(this::item).toList();
+        var request = new Request(null, Operation.SEARCH, namespace, null, null, 0, limit, offset);
+        var views = pinnedViews();
+        if (views != null) {
+            var scope = request.namespace();
+            return views.apply(scope).search(scope, limit, offset).stream()
+                    .map(this::item)
+                    .toList();
+        }
         var items = new ArrayList<StoreItem>();
-        for (var value : call(Operation.SEARCH, namespace, null, null, 0, limit, offset))
-            items.add(item(value));
+        for (var value : submit(request)) items.add(item(value));
         return List.copyOf(items);
     }
 }

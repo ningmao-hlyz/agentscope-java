@@ -114,6 +114,17 @@ public final class DurableJson {
         }
     }
 
+    /** Native manual interaction IDs follow the JSON Schema string length in Unicode code points. */
+    static String providerCallId(String value) {
+        if (value == null
+                || value.isBlank()
+                || value.codePointCount(0, value.length()) > MAX_TEXT_LENGTH)
+            throw new DurableException(
+                    DurableException.Code.INVALID,
+                    "Provider callId must contain 1..256 code points");
+        return value;
+    }
+
     public static String text(String value, String name) {
         if (value == null || value.isBlank() || value.length() > MAX_TEXT_LENGTH)
             throw new DurableException(

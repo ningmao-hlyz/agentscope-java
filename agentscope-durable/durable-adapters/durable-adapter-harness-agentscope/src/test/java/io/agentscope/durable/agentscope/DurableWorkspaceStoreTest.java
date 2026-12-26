@@ -15,6 +15,7 @@
  */
 package io.agentscope.durable.agentscope;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -48,6 +49,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +57,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -202,6 +205,87 @@ class DurableWorkspaceStoreTest {
                     List.of(store.get(NAMESPACE, "dir/z")),
                     store.getMany(NAMESPACE, List.of("dir/b", "dir/z")));
         }
+    }
+
+    @Test
+    void rawSearchAndKeyListingKeepTheirOwnPaginationInEveryView() throws Exception {
+        try (var backend = LocalBackend.open(directory)) {
+            var store = new DurableWorkspaceStore(start(backend));
+            List<String> root = List.of();
+            store.put(root, "a", Map.of("text", "root"));
+            var row = store.get(root, "a");
+            checkEveryView(
+                    store,
+                    () -> {
+                        assertEquals(row, store.get(root, "a"));
+                        assertEquals(List.of(row), store.search(root, 1000, 0));
+                        // A zero limit checks the Request offset boundary without a JDBC key scan.
+                        assertTrue(store.search(root, 0, 1_000_000).isEmpty());
+                        assertEquals(
+                                List.of("a"), store.listKeys(root, null, Integer.MAX_VALUE, -1));
+                        assertTrue(store.listKeys(root, "", 1, Integer.MAX_VALUE).isEmpty());
+                        assertThrows(
+                                IllegalArgumentException.class, () -> store.search(root, -1, 0));
+                        assertThrows(
+                                IllegalArgumentException.class, () -> store.search(root, 1001, 0));
+                        assertThrows(
+                                IllegalArgumentException.class, () -> store.search(root, 1, -1));
+                        assertThrows(
+                                IllegalArgumentException.class,
+                                () -> store.search(root, 0, 1_000_001));
+                        return null;
+                    });
+        }
+    }
+
+    @Test
+    void readNamespacesMatchTheResourceRequestInEveryView() throws Exception {
+        try (var backend = LocalBackend.open(directory)) {
+            var store = new DurableWorkspaceStore(start(backend));
+            String part = "😀".repeat(128);
+            var boundary = Collections.nCopies(32, part);
+            store.put(boundary, "note", Map.of("text", "kept"));
+            var row = store.get(boundary, "note");
+            checkEveryView(
+                    store,
+                    () -> {
+                        assertEquals(Map.of("text", "kept"), store.get(boundary, "note").value());
+                        assertEquals(
+                                List.of(row, row),
+                                store.getMany(boundary, List.of("note", "missing", "note")));
+                        assertEquals(List.of(row), store.search(boundary, 1, 0));
+                        assertTrue(store.getMany(null, List.of()).isEmpty());
+                        assertTrue(store.listKeys(null, "", 0, 0).isEmpty());
+                        checkInvalidNamespace(store, List.of(part + "x"), DurableException.class);
+                        checkInvalidNamespace(store, List.of(" "), DurableException.class);
+                        checkInvalidNamespace(
+                                store,
+                                Collections.nCopies(33, "a"),
+                                IllegalArgumentException.class);
+                        checkInvalidNamespace(store, null, IllegalArgumentException.class);
+                        checkInvalidNamespace(
+                                store, Arrays.asList("a", null), NullPointerException.class);
+                        return null;
+                    });
+        }
+    }
+
+    private static void checkEveryView(DurableWorkspaceStore store, Supplier<Void> read) {
+        assertAll(
+                () -> assertAll("live", read::get),
+                () -> assertAll("full snapshot", () -> store.readSnapshot(read)),
+                () -> assertAll("namespace snapshot", () -> store.readSnapshotByNamespace(read)));
+    }
+
+    private static void checkInvalidNamespace(
+            DurableWorkspaceStore store,
+            List<String> namespace,
+            Class<? extends RuntimeException> failure) {
+        assertAll(
+                () -> assertThrows(failure, () -> store.get(namespace, "note")),
+                () -> assertThrows(failure, () -> store.getMany(namespace, List.of("note"))),
+                () -> assertThrows(failure, () -> store.search(namespace, 0, 0)),
+                () -> assertThrows(failure, () -> store.listKeys(namespace, "", 1, 0)));
     }
 
     @Test
