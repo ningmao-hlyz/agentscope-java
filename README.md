@@ -2,6 +2,8 @@
 
 本分支保存验收与接力资料。代码基线是 [`test/4731-service-replica-failover` at `f8815dbda`](https://github.com/ningmao-hlyz/agentscope-java/tree/f8815dbdadb596d28899a168236a96af38979243)。目前没有为测试单开 PR。
 
+[Mac 验收交付稿](managed-service-delivery.md) · [活跃租约探针](probe-live-lease.py) · [保存已提交历史后的活跃租约实测日志](process-live-lease-history.log)
+
 | 功能 | 当前证据 | 后续 |
 | --- | --- | --- |
 | 独立 Harness 无挂载接续 | 上游 [#4732](https://github.com/agentscope-ai/agentscope-java/pull/4732) 的范围是普通文件和已提交对话。 | 在独立 PR 中收尾；不承担 Managed 运行中接管。 |
@@ -30,7 +32,7 @@ python3 agentscope-java-handoff/probe-live-lease.py \
 
 ## 给接力者
 
-1. 先复用现有 Managed 测试夹具：让 A 写普通 Harness 工作区文件（例如 `notes/a.md`）并提交一轮；下一请求由 B 处理，确认读回文件与对话。再通过第二个用户验证会话和文件入口隔离。`MEMORY.md`、上传资源和 Hands 沙箱文件各有独立路径，不能替代普通文件。
+1. 先复用现有 Managed 测试夹具和真实 Durable 工作区绑定，验证 A 写普通 Harness 工作区文件（例如 `notes/a.md`）后 B 能否读回。若还要求模型对普通工作区提供读写能力，先明确入口及权限契约：Managed 现有模型工具 `read_file` / `write_file` 属于 Hands 沙箱。再验证整体接续及第二个用户的文件隔离。`MEMORY.md`、上传资源和 Hands 沙箱文件不能替代普通工作区验收。
 2. 保留等待工具与活跃租约两种故障点。检查 SSE 游标连续、已提交工具结果不被重复应用、原 Run 仅有一个终态。未完成的模型调用可重试；本次不承诺任意外部副作用都恰好一次。
 3. 在目标环境用实际 Gateway / Service 路由复验切换；如用 Kubernetes，验证摘流与同址重连。在哪一层实测失败就修哪一层，继续复用 Durable 的 journal、文件版本、租约与回执。只有确认需要统一公开接口，才单独讨论 `remoteOnly()` 装配。
 
