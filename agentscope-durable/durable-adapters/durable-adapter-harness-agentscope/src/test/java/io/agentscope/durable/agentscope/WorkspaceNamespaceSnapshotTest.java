@@ -15,6 +15,7 @@
  */
 package io.agentscope.durable.agentscope;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -25,6 +26,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -50,6 +52,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -102,6 +105,33 @@ class WorkspaceNamespaceSnapshotTest {
                         return null;
                     });
             verify(objects, times(1)).read(any());
+        }
+    }
+
+    @Test
+    void zeroLimitSearchDoesNotReadObjectsInPinnedViews() {
+        var records = JdbcRecordStore.sqlite(directory.resolve("zero-limit.db"));
+        var objects = mock(ObjectStore.class, delegatesTo(new RecordObjectStore(records)));
+        try (var backend = new TransactionalSessionBackend(records, objects)) {
+            var store = new DurableWorkspaceStore(start(backend));
+            store.put(WORKSPACE, "large", Map.of("content", BODY));
+            doThrow(new DurableException(DurableException.Code.UNAVAILABLE, "object offline"))
+                    .when(objects)
+                    .read(any());
+
+            Supplier<Boolean> emptyPage = () -> store.search(WORKSPACE, 0, 1_000_000).isEmpty();
+            assertAll(
+                    () -> assertTrue(store.readSnapshotByNamespace(emptyPage)),
+                    () -> assertTrue(store.readSnapshot(emptyPage)),
+                    () -> {
+                        store.beginFinalization(null);
+                        try {
+                            assertTrue(emptyPage.get());
+                        } finally {
+                            store.endFinalization();
+                        }
+                    });
+            verify(objects, never()).read(any());
         }
     }
 

@@ -80,7 +80,6 @@ public final class DurableWorkspaceStore implements BaseStore {
 
         synchronized List<SessionResources.Value> search(
                 List<String> namespace, int limit, int offset) {
-            if (limit == 0) return List.of();
             return page(namespace, "", limit, offset).stream()
                     .map(name -> values.get(new Key(namespace, name)))
                     .toList();
@@ -180,11 +179,7 @@ public final class DurableWorkspaceStore implements BaseStore {
         if (snapshot == null) {
             var pinned = log == null ? null : log.workspaceVersion();
             var version = pinned == null ? currentVersion : pinned;
-            if (byNamespace) snapshot = namespaceViews(version);
-            else {
-                var full = loadView(version, null);
-                snapshot = ns -> full;
-            }
+            snapshot = snapshotViews(version, byNamespace);
         }
         reads.set(snapshot);
         try {
@@ -194,10 +189,14 @@ public final class DurableWorkspaceStore implements BaseStore {
         }
     }
 
-    private Function<List<String>, ReadView> namespaceViews(SessionResources.Version version) {
+    private Function<List<String>, ReadView> snapshotViews(
+            SessionResources.Version version, boolean byNamespace) {
         // Finalization hooks may share this pinned view across worker threads.
         var views = new ConcurrentHashMap<List<String>, ReadView>();
-        return ns -> views.computeIfAbsent(List.copyOf(ns), key -> loadView(version, key));
+        return ns ->
+                views.computeIfAbsent(
+                        byNamespace ? List.copyOf(ns) : List.of(),
+                        key -> loadView(version, byNamespace ? key : null));
     }
 
     private ReadView loadView(SessionResources.Version version, List<String> namespace) {
@@ -211,7 +210,7 @@ public final class DurableWorkspaceStore implements BaseStore {
 
     SessionResources.Version beginFinalization(SessionResources.Version version) {
         var base = version == null ? currentVersion : version;
-        finalization = namespaceViews(base);
+        finalization = snapshotViews(base, true);
         return base;
     }
 
@@ -370,6 +369,7 @@ public final class DurableWorkspaceStore implements BaseStore {
         var request = new Request(null, Operation.SEARCH, namespace, null, null, 0, limit, offset);
         var views = pinnedViews();
         if (views != null) {
+            if (limit == 0) return List.of();
             var scope = request.namespace();
             return views.apply(scope).search(scope, limit, offset).stream()
                     .map(this::item)
