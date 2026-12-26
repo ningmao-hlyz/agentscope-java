@@ -24,8 +24,10 @@ import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.agentscope.core.journal.JournalEvent;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
@@ -54,19 +56,26 @@ import io.agentscope.durable.TransactionalSessionBackend;
 import io.agentscope.durable.store.RecordObjectStore;
 import io.agentscope.durable.store.RecordStore;
 import io.agentscope.extensions.durable.jdbc.JdbcRecordStore;
+import io.ma.managed.server.agentservice.execution.PlatformTools;
+import io.ma.managed.server.agentservice.execution.agentscope.AgentScopeExecution;
 import io.ma.managed.server.agentservice.execution.agentscope.AgentScopeHarness;
 import io.ma.managed.server.agentservice.execution.agentscope.ManagedAdmissions;
 import io.ma.managed.server.durable.ManagedMcpClients;
 import io.ma.managed.server.durable.ManagedProfile;
 import io.ma.managed.server.durable.ManagedProfileStore;
+import io.ma.managed.server.web.auth.JwtService;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Flux;
 
 class ManagedWorkspaceRecoveryTest {
@@ -123,7 +132,9 @@ class ManagedWorkspaceRecoveryTest {
             } else {
                 assertTrue(before.isEmpty());
             }
+            var atRenewal = next.expirePolicyAndArrangeRenewal();
             next.finish(turn);
+            assertEquals(before, atRenewal.get(), "Renew before replaying the file operation");
 
             assertEquals(runId, only(next.runtime.backend().snapshot(THREAD).turns()).turnId());
             var applied = turn.getToolCall(WRITE_ID);
@@ -174,7 +185,7 @@ class ManagedWorkspaceRecoveryTest {
             assertEquals(WRITE, gate.call().required("name").asText());
             assertEquals(DurableJson.value(CREATE), gate.call().required("arguments"));
 
-            turn.respond("owner-answer", gate.id(), approve);
+            host.respond(turn, gate.id(), approve);
             host.finish(turn);
             var journal = host.checkpointJournal();
             var result = only(results(journal, WRITE_ID));
@@ -187,6 +198,20 @@ class ManagedWorkspaceRecoveryTest {
                 assertTrue(writeDispatches(journal).isEmpty());
                 assertTrue(host.fileHistory().isEmpty());
             }
+        }
+    }
+
+    @Test
+    void renewsTheOriginalCallersAuthorityBeforeAnApprovedWorkspaceWrite() {
+        try (var host = open(null)) {
+            var turn = host.submit("always_ask");
+            host.runtime.tick(THREAD);
+            var gate = only(turn.answerableInteractions());
+            host.respond(turn, gate.id(), true);
+            var atRenewal = host.expirePolicyAndArrangeRenewal();
+            host.finish(turn);
+            assertEquals(1, host.fileHistory().size());
+            assertEquals(List.of(), atRenewal.get(), "Renew before writing the file");
         }
     }
 
@@ -232,9 +257,12 @@ class ManagedWorkspaceRecoveryTest {
 
     private Host open(StorageLoss loss) {
         var records = JdbcRecordStore.sqlite(directory.resolve("workspace.db"));
+        var platform = mock(PlatformTools.class);
         var storage =
                 new TransactionalSessionBackend(
-                        records, new RecordObjectStore(records), ManagedAdmissions.policy());
+                        records,
+                        new RecordObjectStore(records),
+                        ManagedAdmissions.policy(platform::refreshPolicy));
         var profiles = new ManagedProfileStore(records, ManagedDurablePlatformTest.crypto());
         var model = new FileModel();
         var runtime =
@@ -243,17 +271,39 @@ class ManagedWorkspaceRecoveryTest {
                         profiles,
                         ignored -> model,
                         mock(Executor.class),
-                        mock(Executor.class),
+                        platform,
                         1,
                         LiveEvents.none());
-        return new Host(records, profiles, runtime, model);
+        var jwt = new JwtService("fixture-signing-secret-of-at-least-thirty-two-bytes");
+        String token = jwt.generate("owner", "owner", List.of("user"));
+        var control = mock(ManagedControlPlane.class);
+        when(control.account("userId", "owner", "Bearer " + token))
+                .thenReturn(DurableJson.value(Map.of("username", "owner")));
+        var sessions =
+                new ManagedSessions(
+                        new AgentScopeExecution(runtime),
+                        records,
+                        profiles,
+                        new ManagedAdmissions(records, runtime, profiles),
+                        mock(ManagedDefinitions.class),
+                        control,
+                        jwt,
+                        new RecordObjectStore(records));
+        var client =
+                WebTestClient.bindToController(new ManagedSessionController(sessions))
+                        .configureClient()
+                        .defaultHeaders(headers -> headers.setBearerAuth(token))
+                        .build();
+        return new Host(records, profiles, runtime, model, platform, client);
     }
 
     private record Host(
             JdbcRecordStore records,
             ManagedProfileStore profiles,
             DurableRuntime runtime,
-            FileModel model)
+            FileModel model,
+            PlatformTools platform,
+            WebTestClient client)
             implements AutoCloseable {
         DurableTurn submit(String policy) {
             var definitions =
@@ -277,14 +327,66 @@ class ManagedWorkspaceRecoveryTest {
                     definitions.freeze("tenant", "default", THREAD.session().sessionId(), document);
             profiles.admit(profile, ManagedDurablePlatformTest.policy());
             var run =
-                    new ManagedAdmissions(records, runtime, profiles)
-                            .submit(
-                                    THREAD.session(),
-                                    "create-note",
-                                    DurableJson.value("Create the note and read it back"),
-                                    ManagedDurablePlatformTest.ACTOR,
-                                    5);
-            return runtime.getSession(THREAD.session()).getTurn(run.runId());
+                    command(
+                            "create-note",
+                            "submit",
+                            Map.of(
+                                    "input",
+                                    "Create the note and read it back",
+                                    "maxModelCalls",
+                                    5));
+            return runtime.getSession(THREAD.session()).getTurn(run.required("runId").textValue());
+        }
+
+        void respond(DurableTurn turn, String gateId, boolean approve) {
+            command(
+                    "owner-answer",
+                    "respond",
+                    Map.of("runId", turn.turnId(), "interactionId", gateId, "response", approve));
+        }
+
+        JsonNode command(String key, String operation, Map<String, Object> payload) {
+            return DurableJson.parse(
+                    client.post()
+                            .uri("/v1/sessions/{id}/requests", THREAD.session().sessionId())
+                            .header("Idempotency-Key", key)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .bodyValue(
+                                    DurableJson.value(
+                                                    Map.of(
+                                                            "operation",
+                                                            operation,
+                                                            "payload",
+                                                            payload))
+                                            .toString())
+                            .exchange()
+                            .expectStatus()
+                            .isOk()
+                            .expectBody(String.class)
+                            .returnResult()
+                            .getResponseBody());
+        }
+
+        AtomicReference<List<Long>> expirePolicyAndArrangeRenewal() {
+            var session = THREAD.session();
+            var policy = profiles.policy(session);
+            var atRenewal = new AtomicReference<List<Long>>();
+            profiles.policy(
+                    session,
+                    DurableJson.hash(policy),
+                    ((ObjectNode) policy.deepCopy()).put("valid_until", 1));
+            doAnswer(
+                            invocation -> {
+                                atRenewal.set(fileHistory());
+                                profiles.policy(
+                                        session,
+                                        DurableJson.hash(profiles.policy(session)),
+                                        policy);
+                                return null;
+                            })
+                    .when(platform)
+                    .refreshPolicy(session);
+            return atRenewal;
         }
 
         void finish(DurableTurn turn) {
