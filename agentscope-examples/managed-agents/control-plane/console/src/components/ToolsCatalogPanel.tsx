@@ -15,9 +15,10 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { builtinToolsetIssue, getAgent, type AgentDefinition, type AgentToolset, type ToolConfigEntry } from '../api/agents';
+import { builtinToolsetIssue, getAgent, type AgentDefinition, type AgentToolset } from '../api/agents';
 import {
   BuiltinToolInfo,
+  type BuiltinConfigChange,
   McpCatalogEntry,
   McpServerConfig,
   ToolPermissionType,
@@ -167,7 +168,7 @@ function BuiltinTab({ agentId, onSaved }: { agentId: string; onSaved: () => void
 export function BuiltinToolForm({ catalog, tools, onSave, workspaceDraft = false }: {
   catalog: BuiltinToolInfo[];
   tools?: AgentToolset[];
-  onSave: (updates: ToolConfigEntry[]) => void | Promise<void>;
+  onSave: (updates: BuiltinConfigChange[]) => void | Promise<void>;
   workspaceDraft?: boolean;
 }) {
   const [enabled, setEnabled] = useState(() => computeEnabledBuiltins(catalog, tools));

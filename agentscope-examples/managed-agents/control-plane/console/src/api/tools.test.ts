@@ -15,9 +15,10 @@
  */
 
 import { afterEach, expect, it, vi } from 'vitest';
-import { getAgent, type AgentDefinition } from './agents';
+import { getAgent, updateAgent, type AgentDefinition, type AgentDefinitionPayload } from './agents';
 import {
-  computeEnabledBuiltins, computeToolPolicies, disableConfiguredTool, fetchConfiguredActive, saveBuiltinToolConfig,
+  builtinConfigChanges, computeEnabledBuiltins, computeToolPolicies, disableConfiguredTool, fetchConfiguredActive,
+  patchBuiltinConfigs, saveBuiltinToolConfig,
 } from './tools';
 
 const read = 'workspace_read_file';
@@ -68,7 +69,7 @@ const multiagent = { type: 'multiagent', agents: [
 ], metadata: { delegation: ['review'] } };
 
 // Model the definition endpoint's replacement write and compare-and-swap contract.
-function serveDefinition(initial: Partial<AgentDefinition>) {
+function serveDefinition(initial: Partial<AgentDefinitionPayload>) {
   let definition = structuredClone(initial);
   const identity = { id: 'a', displayName: 'Agent', version: 91 };
   const patches: Partial<AgentDefinition>[] = [];
@@ -188,4 +189,96 @@ it('requires the definition version even when a catalog version exists', async (
   const patches = serveDefinition({ name: 'Agent' });
   await expect(disableConfiguredTool('a', { name: 'read', source: 'built-in' })).rejects.toThrow(/definition version/);
   expect(patches).toEqual([]);
+});
+
+it('edits named configs in their own groups and inherits defaults in definition order', async () => {
+  const shell = { id: 'bash', harnessName: 'execute' };
+  const ordinary = [...catalog, shell, { id: 'web_search' }];
+  const first = {
+    ...builtins, configs: [...builtins.configs, { name: 'execute', permissionPolicy: { type: 'always_ask' } }],
+  };
+  const file = { name: read, enabled: true, extra: 'keep' };
+  const alias = { name: 'shell', permissionPolicy: { type: 'deny', note: 'keep' } };
+  const second = { type: 'agent_toolset', mcpServerName: 'other', metadata: { owner: 'tools' }, configs: [file, alias] };
+  const definition = { ...legacy, tools: [first, mcp, second] };
+  const patches = serveDefinition(definition);
+  const agent = await getAgent('a');
+  const active = await fetchConfiguredActive('a', ordinary);
+  expect(active.warnings).toBeUndefined();
+  expect(active.tools).toContainEqual(expect.objectContaining({ name: 'bash', policy: 'deny' }));
+  expect(active.tools).toContainEqual(expect.objectContaining({ name: read, policy: 'always_allow' }));
+  expect(active.tools).toContainEqual(expect.objectContaining({ name: 'web_search', policy: 'always_ask' }));
+  expect(active.tools.map(t => t.name)).not.toContain(write);
+
+  const enabled = computeEnabledBuiltins(ordinary, agent.tools);
+  enabled.delete(read);
+  enabled.add(write);
+  const policies = new Map([['read', 'deny'], ['bash', 'always_allow']] as const);
+  const saved = await saveBuiltinToolConfig('a', ordinary, enabled, policies, agent);
+  const updatedFirst = {
+    ...first, configs: [{ ...first.configs[0], permissionPolicy: { type: 'deny' } }, ...first.configs.slice(1)],
+  };
+  const updatedSecond = {
+    ...second, configs: [
+      { ...file, enabled: false }, { ...alias, permissionPolicy: { ...alias.permissionPolicy, type: 'always_allow' } },
+      { name: write, enabled: true },
+    ],
+  };
+  expect(patches).toEqual([{ ...definition, tools: [updatedFirst, mcp, updatedSecond] }]);
+  expect(await saveBuiltinToolConfig('a', ordinary, enabled, policies, saved)).toBe(saved);
+  const disabled = await disableConfiguredTool('a', { name: 'bash', source: 'built-in' }, saved, ordinary);
+  expect(disabled.tools).toEqual([updatedFirst, mcp, {
+    ...updatedSecond, configs: [updatedSecond.configs[0], { ...updatedSecond.configs[1], enabled: false }, updatedSecond.configs[2]],
+  }]);
+  expect(patches).toHaveLength(2);
+});
+
+it('reapplies the same new Durable opt-in without duplicating its name', () => {
+  const groups = [builtins, mcp, { type: 'agent_toolset', mcpServerName: 'second' }];
+  const updates = builtinConfigChanges([catalog[2]], groups, new Set([read]), new Map());
+  const saved = patchBuiltinConfigs(groups, updates);
+  expect(saved).toEqual([builtins, mcp, { ...groups[2], configs: [{ name: read, enabled: true }] }]);
+  expect(patchBuiltinConfigs(saved, updates)).toEqual(saved);
+});
+
+it('merges tool edits into a binding with null overrides', async () => {
+  const binding = { ...legacy.workspaceBinding, overrides: null };
+  const patches = serveDefinition({ ...legacy, workspaceBinding: binding });
+  const agent = await getAgent('a');
+  expect(agent.workspaceBinding).toEqual({ ...binding, overrides: [] });
+  const saved = await updateAgent('a', { name: agent.name, defaultVaultIds: ['connected'] }, agent);
+  expect(patches[0].workspaceBinding).toEqual({ ...binding, overrides: [] });
+  await disableConfiguredTool('a', { name: 'read', source: 'built-in' }, saved, catalog);
+  expect(patches[1].workspaceBinding).toEqual({ ...binding, overrides: ['tools'] });
+});
+
+it.each(['bash', 'execute', 'shell'])('retains the original %s name when editing a single group', async name => {
+  const shell = [{ id: 'bash', harnessName: 'execute' }];
+  const group = { type: 'agent_toolset', configs: [{ name, permissionPolicy: { type: 'deny' } }] };
+  const patches = serveDefinition({ name: 'Agent', version: 1, tools: [group] });
+  expect((await fetchConfiguredActive('a', shell)).tools).toContainEqual(expect.objectContaining({ name: 'bash', policy: 'deny' }));
+  await saveBuiltinToolConfig('a', shell, undefined, new Map([['bash', 'always_ask']]));
+  expect(patches[0].tools).toEqual([{ ...group, configs: [{ name, permissionPolicy: { type: 'always_ask' } }] }]);
+});
+
+it('honors accumulated disables and the last default when re-enabling ordinary tools', async () => {
+  const first = { type: 'agent_toolset', configs: [
+    { name: 'read_file', enabled: false }, { name: 'write_file', permissionPolicy: { type: 'always_ask' } },
+  ] };
+  const second = { type: 'agent_toolset', mcpServerName: 'second', defaultConfig: { enabled: false }, configs: [
+    { name: 'read', enabled: true, permissionPolicy: { type: 'deny' } },
+  ] };
+  const patches = serveDefinition({ name: 'Agent', version: 1, tools: [first, mcp, second] });
+  const agent = await getAgent('a');
+  expect([...computeEnabledBuiltins(catalog, agent.tools)]).toEqual([]);
+  const on = new Set(['read', 'write']);
+  const saved = await saveBuiltinToolConfig('a', catalog, on, new Map(), agent);
+  expect(patches[0].tools).toEqual([
+    { ...first, configs: [{ name: 'read_file', enabled: true }, first.configs[1]] }, mcp,
+    { ...second, configs: [...second.configs, { ...first.configs[1], enabled: true }] },
+  ]);
+  expect(computeEnabledBuiltins(catalog, saved.tools)).toEqual(on);
+  expect(computeToolPolicies(catalog, saved.tools).get('read')).toBe('deny');
+  expect(await saveBuiltinToolConfig('a', catalog, on, new Map(), saved)).toBe(saved);
+  expect(patches).toHaveLength(1);
 });

@@ -158,84 +158,90 @@ function MemoryEditor({
     </Load>
   );
 }
+// Textareas normalize line endings. Keep the draft's endings when writing raw Markdown.
+function editedMarkdown(text: string, original?: string) {
+  if (!original?.includes("\r")) return text;
+  const endings = original.match(/\r\n|\r|\n/g)!;
+  let line = 0;
+  return text.replace(/\n/g, () => endings[line++] ?? endings[endings.length - 1]);
+}
+
 function SubagentEditor({ w, act }: { w: ManagedWorkspace; act: Action }) {
   const [name, select] = useState("");
   return (
-    <Load read={() => w.subagents()}>
-      {(names) => (
-        <>
-          <Select
-            label="子 Agent"
-            rows={names.map((id) => ({ id, name: id }))}
-            empty="新建子 Agent"
-            value={name}
-            change={select}
-          />
-          <Load
-            key={name}
-            read={async () =>
-              name
-                ? (await w.subagent(name)).content
-                : "---\ndescription: 检查任务结果并请求确认\ntools: [request_review]\n---\n核对任务结果，必要时调用 request_review 请用户确认。"
-            }
-          >
-            {(definition) => (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const data = new FormData(e.currentTarget);
-                  act(
-                    () =>
-                      w.putSubagent(
-                        String(data.get("name")),
-                        String(data.get("definition")),
-                      ),
-                    "子 Agent 已保存，请发布并应用",
-                  );
-                }}
-              >
-                <input
-                  name="name"
-                  aria-label="子 Agent 名称"
-                  readOnly={!!name}
-                  defaultValue={name}
-                  required
-                  placeholder="例如 review"
-                />
-                <textarea
-                  aria-label="子 Agent 定义"
-                  name="definition"
-                  defaultValue={definition}
-                  rows={8}
-                  required
-                />
-                <p>
-                  工具权限按 tools
-                  列表限制，空列表表示不授予业务工具。省略时继承普通工具。Durable 工作区文件工具需由主 Agent 启用，再在此逐项填写工具名。
-                </p>
-                <div className="row">
-                  <button className="primary">保存子 Agent</button>
-                  {name && (
-                    <button
-                      type="button"
-                      className="danger"
-                      onClick={() => {
-                        if (confirm("从草稿删除 " + name + "？"))
-                          act(() => w.removeSubagent(name), "已删除");
-                      }}
-                    >
-                      删除子 Agent
-                    </button>
-                  )}
-                </div>
-              </form>
-            )}
-          </Load>
-        </>
-      )}
+    <Load read={() => w.subagentDrafts()}>
+      {(drafts) => {
+        const draft = drafts.find((s) => s.name === name);
+        return (
+          <>
+            <Select
+              label="子 Agent"
+              rows={drafts.map(({ name }) => ({ id: name, name }))}
+              empty="新建子 Agent"
+              value={name}
+              change={select}
+            />
+            <form
+              key={name}
+              onSubmit={submit((data) =>
+                act(
+                  () =>
+                    w.putSubagent(
+                      str(data, "name"),
+                      editedMarkdown(str(data, "definition"), draft?.markdown),
+                      name ? { expectedRevision: draft?.revision ?? "" } : { createOnly: true },
+                    ),
+                  "子 Agent 已保存，请发布并应用",
+                ),
+              )}
+            >
+              <input
+                name="name"
+                aria-label="子 Agent 名称"
+                readOnly={!!name}
+                defaultValue={name}
+                required
+                placeholder="例如 review"
+              />
+              <textarea
+                aria-label="子 Agent 定义"
+                name="definition"
+                defaultValue={
+                  draft?.markdown ?? "---\ndescription: 检查任务结果并请求确认\ntools: [request_review]\n---\n核对任务结果，必要时调用 request_review 请用户确认。"
+                }
+                rows={8}
+                required
+              />
+              <p>
+                工具权限按 tools
+                列表限制，空列表表示不授予业务工具。省略时继承普通工具。Durable 工作区文件工具需由主 Agent 启用，再在此逐项填写工具名。
+              </p>
+              <div className="row">
+                <button className="primary">保存子 Agent</button>
+                {draft && (
+                  <button
+                    type="button"
+                    className="danger"
+                    onClick={() => {
+                      if (confirm("从草稿删除 " + name + "？"))
+                        act(() => w.removeSubagent(name, { expectedRevision: draft.revision }), "已删除");
+                    }}
+                  >
+                    删除子 Agent
+                  </button>
+                )}
+              </div>
+            </form>
+          </>
+        );
+      }}
     </Load>
   );
 }
+function childFileName(path: string) {
+  return /^subagents\/([^/]+)\.md$/.exec(path)?.[1];
+}
+
 function DraftEditor({
   w,
   skill,
@@ -246,6 +252,7 @@ function DraftEditor({
   act: Action;
 }) {
   const [path, choose] = useState("");
+  const child = !skill && childFileName(path);
   return (
     <Load
       read={async () =>
@@ -266,6 +273,11 @@ function DraftEditor({
           <Load
             key={path}
             read={async () => {
+              if (child) {
+                const draft = (await w.subagentDrafts()).find((s) => s.name === child);
+                if (!draft) throw Error("子 Agent 已变更，请刷新后核对");
+                return { text: draft.markdown, revision: draft.revision };
+              }
               const s = path && skill ? await w.skill(path) : undefined;
               return {
                 text: path
@@ -282,10 +294,17 @@ function DraftEditor({
                 onSubmit={submit((f) =>
                   act(async () => {
                     const key = str(f, "key").trim();
+                    const childName = !skill && childFileName(key);
                     if (!path && paths.includes(key))
                       throw Error("已有同名内容，请选择后再编辑");
                     if (skill)
                       await w.putSkill(key, str(f, "text"), doc.resources);
+                    else if (childName)
+                      await w.putSubagent(
+                        childName,
+                        editedMarkdown(str(f, "text"), doc.text),
+                        path ? { expectedRevision: doc.revision ?? "" } : { createOnly: true },
+                      );
                     else await w.write(key, str(f, "text"));
                   }, "已保存到工作区草稿，请发布并应用到 Agent"),
                 )}
@@ -324,6 +343,8 @@ function DraftEditor({
                         if (confirm("从工作区草稿移除 " + path + "？"))
                           act(async () => {
                             if (skill) await w.removeSkill(path);
+                            else if (child)
+                              await w.removeSubagent(child, { expectedRevision: doc.revision ?? "" });
                             else await w.remove(path);
                           }, "已从草稿移除");
                       }}
@@ -344,7 +365,8 @@ function McpEditor({ w, act }: { w: ManagedWorkspace; act: Action }) {
   const [name, choose] = useState("");
   return (
     <Load read={() => w.tools()}>
-      {({ tools, mcpServers }) => {
+      {(draft) => {
+        const { tools, mcpServers } = draft;
         const server = mcpServers.find((m) => m.name === name);
         const policy = tools.find(
           (t) => t.type === "mcp_toolset" && t.mcpServerName === name,
@@ -372,6 +394,7 @@ function McpEditor({ w, act }: { w: ManagedWorkspace; act: Action }) {
                       transport: server?.transport || "http",
                     },
                     str(f, "policy") as "always_ask" | "always_allow" | "deny",
+                    draft,
                   );
                 }, "MCP 配置已保存，请发布并应用到 Agent"),
               )}
@@ -418,7 +441,7 @@ function McpEditor({ w, act }: { w: ManagedWorkspace; act: Action }) {
                     type="button"
                     onClick={() => {
                       if (confirm("从草稿移除服务及关联工具？"))
-                        act(() => w.removeMcp(name), "已从草稿移除");
+                        act(() => w.removeMcp(name, draft), "已从草稿移除");
                     }}
                   >
                     移除服务

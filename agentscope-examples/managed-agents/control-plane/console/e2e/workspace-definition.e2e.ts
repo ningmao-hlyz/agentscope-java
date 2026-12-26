@@ -19,7 +19,7 @@ import type { AgentToolset } from '../src/api/agents';
 
 const multiagent = { type: 'multiagent', agents: [{ type: 'agent', id: 'reviewer', version: 4 }] };
 
-async function fixture(page: Page, kind = 'hosted-runtime', edit = true, linked = true, overrides: string[] = [], tools: AgentToolset[] = []) {
+async function fixture(page: Page, kind = 'hosted-runtime', edit = true, linked = true, overrides: string[] | null = [], tools: AgentToolset[] = []) {
   const token = `test.${Buffer.from(JSON.stringify({ sub: 'alice', username: 'alice', roles: ['user'] })).toString('base64url')}.test`;
   await page.addInitScript(t => localStorage.setItem('managed_agents_token', t), token);
   const catalog = { id: 'worker', agentKey: 'worker', displayName: 'Review agent', tenant: 'default', namespace: 'personal', ownerRef: 'alice', ownerType: 'user', status: 'active', version: 1 };
@@ -131,6 +131,70 @@ test('Managed file tools require independent opt-ins in the Agent definition', a
     { name: 'workspace_read_file', enabled: false },
     { name: 'workspace_write_file', enabled: false, permissionPolicy: { type: 'deny' } },
   ]);
+  expect(state.errors).toEqual([]);
+});
+
+test('Agent Tools edits the effective shell alias and Durable grant in the second group', async ({ page }) => {
+  const first = { type: 'agent_toolset', defaultConfig: { permissionPolicy: { type: 'always_ask' } },
+    configs: [{ name: 'execute', permissionPolicy: { type: 'always_allow' } }] };
+  const shell = { name: 'shell', permissionPolicy: { type: 'deny' } };
+  const read = { name: 'workspace_read_file', enabled: true, description: 'keep' };
+  const second = { type: 'agent_toolset', mcpServerName: 'extra', configs: [shell, read] };
+  const state = await fixture(page, 'managed', true, false, [], [first, second]);
+  await page.route('**/tools/catalog/builtins', route => route.fulfill({ json: [
+    { id: 'bash', harnessName: 'execute' }, { id: 'workspace_read_file', requiresExplicitEnable: true },
+  ] }));
+  await page.goto('/agent-center/agents/worker/definition/tools?tenant=default&namespace=personal');
+  const policy = page.getByRole('combobox', { name: 'Permission for bash' });
+  await expect(policy).toHaveValue('deny');
+  await expect(page.getByText('Denied', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '+ Add / configure' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Configure tools' });
+  await expect(dialog.getByRole('combobox', { name: 'Permission for bash' })).toHaveValue('deny');
+  const toggle = dialog.getByRole('checkbox', { name: 'workspace_read_file' });
+  await expect(toggle).toBeChecked();
+  await toggle.uncheck();
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  const off = { ...read, enabled: false };
+  await expect.poll(() => state.saves.map(s => s.tools)).toEqual([[first, { ...second, configs: [shell, off] }]]);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByText('workspace_read_file', { exact: true })).toHaveCount(0);
+
+  await policy.selectOption('always_ask');
+  const ask = { ...shell, permissionPolicy: { type: 'always_ask' } };
+  await expect.poll(() => state.saves[1]?.tools).toEqual([first, { ...second, configs: [ask, off] }]);
+  await page.reload();
+  await expect(policy).toHaveValue('always_ask');
+  await page.getByRole('button', { name: 'Disable', exact: true }).click();
+  await expect.poll(() => state.saves[2]?.tools).toEqual([first, { ...second, configs: [{ ...ask, enabled: false }, off] }]);
+  await expect(policy).toHaveCount(0);
+  expect(state.errors).toEqual([]);
+});
+
+test('null overrides inherit tools until the workspace binding enables local edits', async ({ page }) => {
+  const state = await fixture(page, 'managed', true, true, null);
+  const definition = '/agent-center/agents/worker/definition/';
+  const scope = '?tenant=default&namespace=personal';
+  await page.goto(definition + 'tools' + scope);
+  await expect(page.getByRole('link', { name: 'Edit in Workspace →' })).toBeVisible();
+  const configure = page.getByRole('button', { name: '+ Add / configure' });
+  await expect(configure).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add connection' })).toHaveCount(0);
+  expect(state.saves).toEqual([]);
+
+  await page.goto(definition + 'workspace' + scope);
+  const override = page.getByRole('checkbox', { name: 'Tools', exact: true });
+  await expect(override).not.toBeChecked();
+  await override.check();
+  await page.getByRole('button', { name: 'Save definition binding' }).click();
+  await expect.poll(() => state.saves[0]?.workspaceBinding.overrides).toEqual(['tools']);
+  await page.goto(definition + 'tools' + scope);
+  await configure.click();
+  const dialog = page.getByRole('dialog', { name: 'Configure tools' });
+  await dialog.getByRole('checkbox', { name: /web_search/ }).uncheck();
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => state.saves[1]?.tools).toEqual([{ type: 'agent_toolset', configs: [{ name: 'web_search', enabled: false }] }]);
+  expect(state.saves[1].workspaceBinding.overrides).toEqual(['tools']);
   expect(state.errors).toEqual([]);
 });
 
@@ -267,5 +331,124 @@ test('Private file edits stay draft until explicitly published', async ({ page }
   await page.getByRole('button', { name: 'Publish private files' }).click();
   await expect.poll(() => state.saves.length).toBe(1);
   await expect(page.locator('pre').filter({ hasText: 'Edited private draft' })).toBeVisible();
+  expect(state.errors).toEqual([]);
+});
+
+async function openResourceEditor(page: Page, files: string[] = []) {
+  await page.route('**/api/toolsets/builtin', route => route.fulfill({ json: [] }));
+  await page.route('**/api/workspaces/pack/files', route => route.fulfill({ json: { files } }));
+  await page.goto('/agent-center/agents/worker/definition/tools?tenant=default&namespace=personal');
+  await page.getByRole('button', { name: 'Edit workspace & memory' }).click();
+  return page.getByRole('dialog', { name: '工作区与记忆' });
+}
+
+test('resource MCP form saves and removes only against the opened tools version', async ({ page }) => {
+  const state = await fixture(page, 'managed');
+  const builtin = { type: 'agent_toolset', configs: [{ name: 'workspace_read_file', enabled: true }] };
+  const group = { type: 'mcp_toolset', mcpServerName: 'docs', configs: [{ name: 'search', enabled: false }] };
+  const server = { name: 'docs', url: 'https://docs.example.test/mcp', transport: 'sse', headers: { 'X-Project': 'review' } };
+  const other = { name: 'other', url: 'https://other.example.test/mcp' };
+  let draft = { version: 5, tools: [group, builtin], mcpServers: [server, other] };
+  const writes: any[] = [];
+  await page.route('**/api/workspaces/pack/tools', route => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      if (body.expectedVersion !== draft.version) return route.fulfill({ status: 409, json: { error: 'Workspace draft changed' } });
+      draft = { version: draft.version + 1, tools: body.tools, mcpServers: body.mcpServers };
+    }
+    return route.fulfill({ json: draft });
+  });
+  const dialog = await openResourceEditor(page);
+  await dialog.getByRole('button', { name: 'MCP', exact: true }).click();
+  const select = dialog.getByLabel('MCP 服务');
+  await select.selectOption('docs');
+  const url = dialog.getByLabel('服务地址');
+  const edited = 'https://edited.example.test/mcp';
+  await url.fill(edited);
+  draft = { ...draft, version: 6, mcpServers: [server, { ...other, url: 'https://concurrent.example.test/mcp' }] };
+  await dialog.getByRole('button', { name: '保存草稿' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Workspace draft changed');
+  await expect(url).toHaveValue(edited);
+  page.once('dialog', d => d.accept());
+  await dialog.getByRole('button', { name: '移除服务' }).click();
+  await expect.poll(() => writes.map(w => w.expectedVersion)).toEqual([5, 5]);
+  expect(draft.mcpServers[0]).toEqual(server);
+
+  await dialog.getByRole('button', { name: '刷新设置' }).click();
+  await select.selectOption('docs');
+  await url.fill(edited);
+  await dialog.getByRole('button', { name: '保存草稿' }).click();
+  await expect(dialog.getByRole('status')).toContainText('MCP 配置已保存');
+  expect(writes[2]).toEqual({
+    expectedVersion: 6,
+    tools: [{ ...group, defaultConfig: { enabled: true, permissionPolicy: { type: 'always_ask' } } }, builtin],
+    mcpServers: [{ ...server, url: edited }, { ...other, url: 'https://concurrent.example.test/mcp' }],
+  });
+  expect(state.saves).toEqual([]);
+  expect(state.errors).toEqual([]);
+});
+
+test('resource child editors preserve raw Markdown and reject conflicting saves and deletes', async ({ page }) => {
+  const state = await fixture(page, 'managed');
+  const header = '---\r\n# keep the comment\r\nx-custom: "01"\r\ntools: []\r\n---\r\n\r\n';
+  let child = { name: 'review', revision: 'v1', markdown: header + 'Initial body.\r\n' };
+  const writes: any[] = [];
+  const file = 'subagents/review.md';
+  await page.route('**/api/workspaces/pack/tools', route => route.fulfill({ json: { version: 1, tools: [], mcpServers: [] } }));
+  await page.route('**/api/workspaces/pack/subagents', route => route.fulfill({ json: [child] }));
+  await page.route('**/api/workspaces/pack/subagents/review*', route => {
+    const req = route.request();
+    const body = req.method() === 'DELETE'
+      ? { deleteRevision: new URL(req.url()).searchParams.get('expectedRevision') }
+      : req.postDataJSON();
+    writes.push(body);
+    if (body.createOnly || (body.expectedRevision ?? body.deleteRevision) !== child.revision)
+      return route.fulfill({ status: 409, json: { error: 'Child changed' } });
+    child = { ...child, markdown: body.markdown, revision: 'v3' };
+    return route.fulfill({ json: child });
+  });
+  const dialog = await openResourceEditor(page, [file]);
+  await dialog.getByRole('button', { name: '子 Agent', exact: true }).click();
+  const save = dialog.getByRole('button', { name: '保存子 Agent' });
+  const definition = dialog.getByLabel('子 Agent 定义');
+  await dialog.getByLabel('子 Agent 名称').fill('review');
+  await definition.fill('New draft');
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('Child changed');
+  expect(writes[0]).toEqual({ createOnly: true, markdown: 'New draft' });
+
+  await dialog.getByRole('combobox', { name: '子 Agent' }).selectOption('review');
+  await expect(definition).toHaveValue(child.markdown.replaceAll('\r\n', '\n'));
+  const edited = header + 'Edited body.\r\n';
+  await definition.fill(edited);
+  child = { ...child, revision: 'v2', markdown: header + 'Concurrent edit.\r\n' };
+  await save.click();
+  await expect.poll(() => writes[1]).toEqual({ expectedRevision: 'v1', markdown: edited });
+  await expect(dialog.getByRole('alert')).toContainText('Child changed');
+  await expect(definition).toHaveValue(edited.replaceAll('\r\n', '\n'));
+  page.once('dialog', d => d.accept());
+  await dialog.getByRole('button', { name: '删除子 Agent' }).click();
+  await expect.poll(() => writes[2]).toEqual({ deleteRevision: 'v1' });
+  expect(child.markdown).toBe(header + 'Concurrent edit.\r\n');
+
+  await dialog.getByRole('button', { name: '工作区', exact: true }).click();
+  await dialog.getByLabel('工作区文件').selectOption(file);
+  const text = dialog.getByLabel('文件内容');
+  await expect(text).toHaveValue(child.markdown.replaceAll('\r\n', '\n'));
+  await text.fill(edited);
+  await dialog.getByRole('button', { name: '保存草稿' }).click();
+  await expect(dialog.getByRole('status')).toContainText('已保存到工作区草稿');
+  expect(writes[3]).toEqual({ expectedRevision: 'v2', markdown: edited });
+  expect(child.markdown).toBe(edited);
+  await dialog.getByLabel('工作区文件').selectOption(file);
+  await expect(text).toHaveValue(edited.replaceAll('\r\n', '\n'));
+  child = { ...child, revision: 'v4', markdown: header + 'Keep this edit.\r\n' };
+  page.once('dialog', d => d.accept());
+  await dialog.getByRole('button', { name: '移除', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Child changed');
+  expect(writes[4]).toEqual({ deleteRevision: 'v3' });
+  expect(child.markdown).toBe(header + 'Keep this edit.\r\n');
+  expect(state.saves).toEqual([]);
   expect(state.errors).toEqual([]);
 });

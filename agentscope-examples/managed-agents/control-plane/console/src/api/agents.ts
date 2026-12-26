@@ -124,6 +124,11 @@ export interface AgentDefinition {
   catalogMetadata?: Record<string, unknown>;
 }
 
+// Older definition responses encode an empty list of local overrides as null.
+export type AgentDefinitionPayload = Omit<AgentDefinition, 'workspaceBinding'> & {
+  workspaceBinding?: (Omit<WorkspaceBinding, 'overrides'> & { overrides?: string[] | null }) | null;
+};
+
 export interface AgentVersionEntry {
   version: number;
   snapshot?: Record<string, unknown>;
@@ -198,7 +203,7 @@ export async function getAgent(id: string): Promise<AgentDefinition> {
     }
     throw await readApiError(definitionRes, 'Failed to load Agent definition');
   }
-  const definitionBody = await definitionRes.json() as { definition: AgentDefinition };
+  const definitionBody = await definitionRes.json() as { definition: AgentDefinitionPayload };
   return mergeCatalogDefinition(catalogBody.agent, definitionBody.definition, bindings);
 }
 
@@ -227,7 +232,7 @@ export async function createAgent(req: AgentCreateRequest): Promise<AgentDefinit
     }),
   });
   if (!res.ok) throw await readApiError(res, 'Failed to create agent');
-  const body = await res.json() as { agent: CatalogAgent; definition?: AgentDefinition; binding?: CatalogBinding };
+  const body = await res.json() as { agent: CatalogAgent; definition?: AgentDefinitionPayload; binding?: CatalogBinding };
   const bindings = body.binding ? [body.binding] : [];
   return body.definition
     ? mergeCatalogDefinition(body.agent, body.definition, bindings)
@@ -272,7 +277,7 @@ export async function updateAgent(
     workspaceBinding: req.workspaceBinding !== undefined ? req.workspaceBinding : req.workspaceId !== undefined && req.workspaceId !== current.workspaceId ? (req.workspaceId ? { version: 0, overrides: [], instructions: current.workspaceBinding?.instructions ?? current.system ?? '' } : null) : current.workspaceBinding ? {
       ...current.workspaceBinding,
       instructions: req.system !== undefined ? req.system : current.workspaceBinding.instructions,
-      overrides: [...new Set([...current.workspaceBinding.overrides, ...(req.tools !== undefined ? ['tools'] : []), ...(req.mcpServers !== undefined ? ['mcpServers'] : []), ...(req.skills !== undefined ? ['skills'] : [])])],
+      overrides: [...new Set([...(current.workspaceBinding.overrides ?? []), ...(req.tools !== undefined ? ['tools'] : []), ...(req.mcpServers !== undefined ? ['mcpServers'] : []), ...(req.skills !== undefined ? ['skills'] : [])])],
     } : current.workspaceBinding,
     defaultEnvironmentId: req.defaultEnvironmentId ?? current.defaultEnvironmentId,
     defaultVaultIds: req.defaultVaultIds ?? current.defaultVaultIds,
@@ -285,7 +290,7 @@ export async function updateAgent(
     body: JSON.stringify(complete),
   });
   if (!res.ok) throw await readApiError(res, 'Failed to update agent');
-  const body = await res.json() as { agent: CatalogAgent; definition: AgentDefinition };
+  const body = await res.json() as { agent: CatalogAgent; definition: AgentDefinitionPayload };
   const bindings = await listCatalogBindings(id);
   return mergeCatalogDefinition(body.agent, body.definition, bindings);
 }
@@ -580,10 +585,12 @@ function catalogToDefinition(agent: CatalogAgent, runtimeKind: string): AgentDef
   };
 }
 
-function mergeCatalogDefinition(agent: CatalogAgent, definition: AgentDefinition, bindings: CatalogBinding[]): AgentDefinition {
+function mergeCatalogDefinition(agent: CatalogAgent, definition: AgentDefinitionPayload, bindings: CatalogBinding[]): AgentDefinition {
+  const binding = definition.workspaceBinding;
   return {
     ...catalogToDefinition(agent, bindings.find(binding => binding.enabled)?.kind ?? bindings[0]?.kind ?? 'managed'),
     ...definition,
+    workspaceBinding: binding && { ...binding, overrides: binding.overrides ?? [] },
     id: agent.id,
     name: definition.name || agent.displayName || agent.agentKey,
     description: definition.description ?? agent.description,
