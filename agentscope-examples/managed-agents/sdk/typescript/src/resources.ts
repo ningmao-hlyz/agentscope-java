@@ -67,8 +67,24 @@ export interface McpServer extends Data {
   transport: string;
 }
 export interface WorkspaceTools {
+  version?: number;
   tools: Data[];
   mcpServers: McpServer[];
+}
+type WorkspaceToolsDraft = WorkspaceTools & { version: number };
+interface WorkspaceSubagent {
+  name: string;
+  markdown: string;
+  revision: string;
+}
+
+type ChildRevision = { expectedRevision: string };
+type ChildWrite = { createOnly: true; expectedRevision?: never } | ChildRevision;
+
+function requireRevision(expectedRevision?: string) {
+  if (!expectedRevision?.trim())
+    throw new Fault("VERSION", "Use the opened subagent revision");
+  return expectedRevision;
 }
 
 function part(value: string) {
@@ -189,14 +205,41 @@ export class ManagedWorkspace {
       .filter((f) => /^subagents\/[A-Za-z0-9_-]+\.md$/.test(f))
       .map((f) => f.slice(10, -3));
   }
+  async subagentDrafts() {
+    const drafts = await this.client.call<WorkspaceSubagent[]>(this.base + "/subagents");
+    if (!Array.isArray(drafts) || drafts.some((s) =>
+      typeof s?.name !== "string" || typeof s.markdown !== "string" ||
+      typeof s.revision !== "string" || !s.revision.trim()
+    )) throw new Fault("PROTOCOL", "Missing subagent Markdown or revision. Reload before editing.");
+    return drafts;
+  }
   subagent(name: string) {
     return this.read(this.workerPath(name));
   }
-  putSubagent(name: string, definition: string) {
-    return this.write(this.workerPath(name), definition);
+  putSubagent(name: string, markdown: string, condition?: ChildWrite) {
+    if (condition === undefined) return this.write(this.workerPath(name), markdown);
+    const precondition = "createOnly" in condition && condition.createOnly === true
+      ? { createOnly: true }
+      : { expectedRevision: requireRevision(condition.expectedRevision) };
+    const path = precondition.createOnly ? this.workerPath(name) : "subagents/" + name + ".md";
+    return this.client.call<WorkspaceSubagent>(
+      this.base + "/subagents/" + part(name),
+      { markdown, ...precondition },
+      undefined,
+      undefined,
+      "PUT",
+    ).then((draft) => ({ ...draft, path }));
   }
-  removeSubagent(name: string) {
-    return this.remove(this.workerPath(name));
+  removeSubagent(name: string, condition?: ChildRevision) {
+    if (condition === undefined) return this.remove(this.workerPath(name));
+    const expectedRevision = requireRevision(condition.expectedRevision);
+    return this.client.call<void>(
+      this.base + "/subagents/" + part(name) + "?expectedRevision=" + encodeURIComponent(expectedRevision),
+      undefined,
+      undefined,
+      undefined,
+      "DELETE",
+    );
   }
   files() {
     return this.client.call<{ files: string[] }>(this.base + "/files");
@@ -250,13 +293,22 @@ export class ManagedWorkspace {
     );
   }
   async tools() {
-    const v = await this.client.call<WorkspaceTools>(this.base + "/tools");
-    return { tools: v.tools ?? [], mcpServers: v.mcpServers ?? [] };
+    const v = await this.client.call<WorkspaceToolsDraft>(this.base + "/tools");
+    if (!Number.isSafeInteger(v?.version) || v.version < 1 ||
+        (v.tools !== null && !Array.isArray(v.tools)) ||
+        (v.mcpServers !== null && !Array.isArray(v.mcpServers)))
+      throw new Fault("PROTOCOL", "Incomplete workspace tools, MCP servers or draft version. Reload before editing.");
+    return { version: v.version, tools: v.tools ?? [], mcpServers: v.mcpServers ?? [] };
   }
-  setTools({ tools, mcpServers }: WorkspaceTools) {
+  setTools(draft: WorkspaceTools) {
+    const { tools, mcpServers, version } = draft;
+    if ("version" in draft && (
+      typeof version !== "number" || !Number.isSafeInteger(version) || version < 1 ||
+      !Array.isArray(tools) || !Array.isArray(mcpServers)
+    )) throw new Fault("VERSION", "Use both resource lists and the opened workspace draft version");
     return this.client.call<WorkspaceTools>(
       this.base + "/tools",
-      { tools, mcpServers },
+      { tools, mcpServers, expectedVersion: version },
       undefined,
       undefined,
       "PUT",
@@ -265,8 +317,9 @@ export class ManagedWorkspace {
   async setMcp(
     server: McpServer,
     policy: "always_ask" | "always_allow" | "deny" = "always_ask",
+    draft?: WorkspaceToolsDraft,
   ) {
-    const { tools, mcpServers } = await this.tools();
+    const { version, tools, mcpServers } = draft ?? (await this.tools());
     const name = server.name;
     if (!name.trim() || !server.url)
       throw new Fault("MCP", "A server name and URL are required");
@@ -274,29 +327,33 @@ export class ManagedWorkspace {
     const toolset = tools.find(
       (t) => t.type === "mcp_toolset" && t.mcpServerName === name,
     );
-    return this.setTools({
-      mcpServers: [
-        ...mcpServers.filter((m) => m.name !== name),
-        { ...entry, ...server },
-      ],
-      tools: [
-        ...tools.filter((t) => t !== toolset),
-        {
-          ...toolset,
-          type: "mcp_toolset",
-          mcpServerName: name,
-          defaultConfig: {
-            ...toolset?.defaultConfig,
-            enabled: policy !== "deny",
-            permissionPolicy: { type: policy },
-          },
+    const updated = {
+      ...toolset,
+      type: "mcp_toolset",
+      mcpServerName: name,
+      defaultConfig: {
+        ...toolset?.defaultConfig,
+        enabled: policy !== "deny",
+        permissionPolicy: {
+          ...toolset?.defaultConfig?.permissionPolicy,
+          type: policy,
         },
-      ],
+      },
+    };
+    return this.setTools({
+      version,
+      mcpServers: entry
+        ? mcpServers.map((m) => (m === entry ? { ...m, ...server } : m))
+        : [...mcpServers, server],
+      tools: toolset
+        ? tools.map((t) => (t === toolset ? updated : t))
+        : [...tools, updated],
     });
   }
-  async removeMcp(name: string) {
-    const { tools, mcpServers } = await this.tools();
+  async removeMcp(name: string, draft?: WorkspaceToolsDraft) {
+    const { version, tools, mcpServers } = draft ?? (await this.tools());
     return this.setTools({
+      version,
       mcpServers: mcpServers.filter((m) => m.name !== name),
       tools: tools.filter(
         (t) => t.type !== "mcp_toolset" || t.mcpServerName !== name,

@@ -37,15 +37,17 @@ export default function AgentToolsPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [browseOpen, setBrowseOpen] = useState(false);
   const linked = agent?.workspaceId;
-  const toolsEditable = canEdit && (!linked || !!agent?.workspaceBinding?.overrides.includes('tools'));
-  const mcpEditable = toolsEditable && (!linked || !!agent?.workspaceBinding?.overrides.includes('mcpServers'));
+  const overrides = agent?.workspaceBinding?.overrides ?? [];
+  const hasToolsOverride = overrides.includes('tools');
+  const toolsEditable = canEdit && (!linked || hasToolsOverride);
+  const mcpEditable = toolsEditable && (!linked || overrides.includes('mcpServers'));
 
   const bumpRefresh = () => { setRefreshKey(k => k + 1); void refreshAgent?.(); };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       {linked ? (
-        <LinkedWorkspaceBanner workspaceId={linked} resource="tools" hasOverrides={!!agent?.workspaceBinding?.overrides.includes('tools')} />
+        <LinkedWorkspaceBanner workspaceId={linked} resource="tools" hasOverrides={hasToolsOverride} />
       ) : (
         <div style={helpStyle}>
           Choose the tools this Agent can use in new sessions, and select <b>Ask</b> when
