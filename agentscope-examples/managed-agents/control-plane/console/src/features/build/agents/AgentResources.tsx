@@ -535,12 +535,13 @@ export function AgentResources({
     if (!opened) return;
     const { input, conflictPath } = opened;
     const textarea = opened.form.querySelector("textarea")!;
-    if (conflictPath === undefined && input.value === input.defaultValue &&
+    const path = rawFilePath(input);
+    const conflicted = path === conflictPath;
+    if (!conflicted && input.value === input.defaultValue &&
         textarea.value === textarea.defaultValue.replace(/\r\n?/g, "\n")) return;
-    const path = conflictPath ?? rawFilePath(input);
     const backup = {
       id: nextBackupId.current++, workspace: opened.form.dataset.workspace!, path,
-      markdown: str(new FormData(opened.form), "markdown"), conflicted: conflictPath !== undefined,
+      markdown: str(new FormData(opened.form), "markdown"), conflicted,
       subagent: input.name === "name" || !!childFileName(path),
     };
     setBackups(previous => [

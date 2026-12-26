@@ -823,6 +823,36 @@ test('ordinary workspace file creation from a stale list and a 404 is create-onl
   expect(file.content).toBe('新建');
 });
 
+test('a retitled new file keeps its intended path when switching workspaces after a conflict', async ({ page }) => {
+  await fixture(page, 'managed');
+  const original = 'planning/agenda.md', alternate = 'planning/agenda-personal.md';
+  const file = ordinaryFileRoutes(original, 'team agenda');
+  await file.install(page);
+  await page.route('**/api/workspaces', route => route.fulfill({ json: [
+    { id: 'pack', name: 'Planning' }, { id: 'other', name: 'Other' },
+  ] }));
+  await page.route('**/api/workspaces/other/files', route => route.fulfill({ json: { files: [] } }));
+  const dialog = await openResourceEditor(page);
+  const path = dialog.getByLabel('文件路径'), text = dialog.getByLabel('文件内容');
+  await path.fill(original);
+  await text.fill('personal notes');
+  await dialog.getByRole('button', { name: '保存草稿' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('File changed');
+  await path.fill(alternate);
+  await text.fill('revised personal notes');
+
+  await page.route('**/api/workspaces/pack/files', route => route.fulfill({ json: { files: [original] } }));
+  const workspace = dialog.getByLabel('Workspace', { exact: true });
+  await workspace.selectOption('other');
+  await expect(text).toHaveValue('');
+  await expect(dialog.getByRole('button', { name: '移除草稿副本' })).toHaveCount(0);
+  await workspace.selectOption('pack');
+  await expect(path).toHaveValue(alternate);
+  await expect(dialog.getByLabel('未保存的草稿 · ' + alternate)).toHaveValue('revised personal notes');
+  expect(file.attempts).toEqual([{ path: original, content: 'personal notes', createOnly: true }]);
+  expect(file.content).toBe('team agenda');
+});
+
 test('ordinary workspace file editors reject incomplete reads and ambiguous save receipts', async ({ page }) => {
   const path = 'AGENTS.md', content = 'original';
   await workspacePageFixture(page, 'managed');
