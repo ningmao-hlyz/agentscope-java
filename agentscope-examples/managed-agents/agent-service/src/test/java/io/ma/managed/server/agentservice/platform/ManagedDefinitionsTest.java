@@ -56,6 +56,80 @@ class ManagedDefinitionsTest {
     }
 
     @Test
+    void workspaceFilesRequireAnExplicitGrantAndAlwaysExecuteInTheHarness() {
+        var definitions = definitions();
+        var input = resolved();
+        var existing = definitions.freeze("tenant", "namespace", "id", input);
+        assertFalse(existing.tools().containsKey("workspace_read_file"));
+        assertFalse(existing.tools().containsKey("workspace_write_file"));
+        assertEquals("hands", existing.tool("write_file").route());
+
+        input.withObject("/agentSnapshot")
+                .set(
+                        "tools",
+                        DurableJson.parse(
+                                """
+                                [{"type":"agent_toolset","configs":[
+                                 {"name":"workspace_read_file","enabled":true,
+                                  "permissionPolicy":{"type":"always_ask"}},
+                                 {"name":"workspace_write_file","enabled":false}]}]
+                                """));
+        var enabled = definitions.freeze("tenant", "namespace", "id", input);
+        assertEquals(
+                ManagedProfile.Permission.ASK, enabled.tool("workspace_read_file").permission());
+        assertEquals("native", enabled.tool("workspace_read_file").route());
+        assertFalse(enabled.tools().containsKey("workspace_write_file"));
+        assertFalse(
+                enabled.bindings().stream().anyMatch(b -> b.name().equals("workspace_read_file")));
+        assertThrows(
+                SecurityException.class, () -> enabled.binding("workspace_read_file", "hands"));
+
+        input.set("toolNames", DurableJson.value(List.of("read_file")));
+        var restricted = definitions.freeze("tenant", "namespace", "child", input);
+        assertFalse(restricted.tools().containsKey("workspace_read_file"));
+        input.set("toolNames", DurableJson.value(List.of("workspace_write_file")));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> definitions.freeze("tenant", "namespace", "child", input));
+    }
+
+    @Test
+    void workspaceRequiresBooleanOptInAndExplicitChildToolNames() {
+        var input = resolved();
+        var snapshot = input.withObject("/agentSnapshot");
+        snapshot.set(
+                "tools",
+                DurableJson.parse(
+                        """
+                              [{"type":"agent_toolset","configs":[{"name":"workspace_read_file"},
+                                {"name":"workspace_write_file","enabled":"true"},
+                        {"name":"workspace_read_file","enabled":false}]}]
+                        """));
+        var definitions = definitions();
+        var profile = definitions.freeze("tenant", "namespace", "id", input);
+        assertFalse(profile.tools().containsKey("workspace_read_file"));
+        assertFalse(profile.tools().containsKey("workspace_write_file"));
+
+        snapshot.set(
+                "tools",
+                DurableJson.parse(
+                        """
+                        [{"type":"agent_toolset","configs":[{"name":"workspace_read_file","enabled":true}]}]
+                        """));
+        var child = input.deepCopy();
+        input.withObject("/childAgents").set("reader", child);
+        var inherited = definitions.freeze("tenant", "namespace", "id", input);
+        var template =
+                DurableJson.convert(inherited.tool("agent__reader").target(), ManagedProfile.class);
+        assertFalse(template.tools().containsKey("workspace_read_file"));
+        child.putArray("toolNames").add("workspace_read_file");
+        var granted = definitions.freeze("tenant", "namespace", "id", input);
+        template =
+                DurableJson.convert(granted.tool("agent__reader").target(), ManagedProfile.class);
+        assertEquals(ManagedProfile.Kind.WORKSPACE, template.tool("workspace_read_file").kind());
+    }
+
+    @Test
     void blankModelUsesOnlyTheConfiguredDefaultAlias() {
         var input = resolved();
         input.withObject("/agentSnapshot").put("model", "");
