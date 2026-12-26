@@ -4067,6 +4067,45 @@ public final class TransactionalSessionBackend implements SessionBackend {
         return receipt.result();
     }
 
+    private record UploadCheck(JsonNode receipt, boolean conflict) {}
+
+    private JsonNode beforeResourceUpload(
+            Lease lease, SessionResources.Request request, String receiptKey, String digest) {
+        var check =
+                inspect(
+                        lease.thread(),
+                        (s, now) -> {
+                            var prior = resourceReceipt(s, lease, now, receiptKey, digest);
+                            return new UploadCheck(
+                                    prior, prior == null && !resourceConditionMatches(s, request));
+                        });
+        if (!check.conflict()) return check.receipt();
+        // The key or the receipt may have changed since the read-only preflight.
+        // Persist a zero receipt only while the condition still fails under the write lock.
+        return store.transaction(
+                lease.thread().storageKey(),
+                tx -> {
+                    var s = threadState(tx, lease.thread());
+                    var prior = resourceReceipt(s, lease, tx.now(), receiptKey, digest);
+                    if (prior != null || resourceConditionMatches(s, request)) return prior;
+                    return recordResourceReceipt(s, receiptKey, digest, 0);
+                });
+    }
+
+    private static boolean resourceConditionMatches(State state, SessionResources.Request request) {
+        if (request.operation() != SessionResources.Operation.CAS) return true;
+        var value = state.threadTx.get(resourceKey(request.namespace(), request.key()));
+        return request.expectedVersion()
+                == (value == null ? 0 : value.required("version").asLong());
+    }
+
+    private static JsonNode recordResourceReceipt(
+            State state, String receiptKey, String digest, long position) {
+        var result = DurableJson.value(new SessionResources.Mutation(position));
+        state.threadTx.put(receiptKey, DurableJson.value(new ResourceReceipt(digest, result)));
+        return result;
+    }
+
     private static String resourceKey(List<String> namespace, String key) {
         return resourcePrefix(namespace) + DurableJson.hash(key);
     }
@@ -4131,10 +4170,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
         } else {
             var externalBytes = externalContentBytes(request.value(), false);
             if (externalBytes != null) {
-                var prior =
-                        inspect(
-                                lease.thread(),
-                                (s, now) -> resourceReceipt(s, lease, now, receiptKey, digest));
+                var prior = beforeResourceUpload(lease, request, receiptKey, digest);
                 if (prior != null) return prior;
             }
             content = storeContent(lease.session(), request.value(), externalBytes);
@@ -4146,12 +4182,9 @@ public final class TransactionalSessionBackend implements SessionBackend {
                     var prior = resourceReceipt(s, lease, now, receiptKey, digest);
                     s.scheduleUnchanged = true;
                     if (prior != null) return prior;
-                    String key = resourceKey(request.namespace(), request.key());
-                    var value = s.threadTx.get(key);
                     long position = 0;
-                    if (request.operation() != SessionResources.Operation.CAS
-                            || request.expectedVersion()
-                                    == (value == null ? 0 : value.path("version").asLong())) {
+                    if (resourceConditionMatches(s, request)) {
+                        String key = resourceKey(request.namespace(), request.key());
                         position = ++s.thread.resourcePosition;
                         var change =
                                 new ResourceChange(
@@ -4164,10 +4197,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
                                         + positionKey(position),
                                 DurableJson.value(change));
                     }
-                    var result = DurableJson.value(new SessionResources.Mutation(position));
-                    s.threadTx.put(
-                            receiptKey, DurableJson.value(new ResourceReceipt(digest, result)));
-                    return result;
+                    return recordResourceReceipt(s, receiptKey, digest, position);
                 });
     }
 
