@@ -493,11 +493,10 @@ func (s *Server) listSubagents(c *gin.Context) {
 		if err != nil {
 			continue
 		}
-		req := subagentUpsertReq{CreateOnly: true, Description: name, InlineBody: string(content)}
-		md := buildSubagentMarkdown(req)
-		err = s.persistSubagent(c.Request.Context(), req, owner, scopeType, scopeID, name, ws, md)
+		req := subagentUpsertReq{CreateOnly: true, Description: name, InlineBody: new(string(content))}
+		md, err := s.persistSubagent(c.Request.Context(), req, owner, scopeType, scopeID, name, ws, true)
 		if errors.Is(err, errSubagentExists) {
-			// A concurrent migration or edit won. Return its authoritative content.
+			// A concurrent write or a deletion tombstone supersedes the disk copy.
 			files, err = s.listWorkspaceFileContents(c.Request.Context(), owner, scopeType, scopeID, "subagents")
 		} else if err == nil {
 			files[path] = md
@@ -550,6 +549,7 @@ func (s *Server) upsertSubagent(c *gin.Context) {
 
 var (
 	errSubagentExists  = errors.New("A subagent with this name already exists. Open it to edit or choose another name.")
+	errSubagentPath    = errors.New("Managed subagents support isolated or shared workspaces without a custom workspace path.")
 	errSubagentChanged = errors.New("Subagent changed. Go back and reopen it to edit the latest version.")
 )
 
@@ -559,16 +559,14 @@ func (s *Server) saveSubagentFile(c *gin.Context, req subagentUpsertReq, owner, 
 		writeErr(c, http.StatusBadRequest, "invalid subagent name")
 		return false
 	}
-	if req.CreateOnly && (fileExists(filepath.Join(disk, "subagents", name+".md")) ||
-		fileExists(filepath.Join(disk, "agents", name, "AGENT.md"))) {
-		writeErr(c, http.StatusConflict, errSubagentExists.Error())
-		return false
-	}
-	md := buildSubagentMarkdown(req)
-	if err := s.persistSubagent(c.Request.Context(), req, owner, scopeType, scopeID, name, disk, md); err != nil {
+	md, err := s.persistSubagent(c.Request.Context(), req, owner, scopeType, scopeID, name, disk, false)
+	if err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, errSubagentExists) || errors.Is(err, errSubagentChanged) {
+		switch {
+		case errors.Is(err, errSubagentExists), errors.Is(err, errSubagentChanged):
 			status = http.StatusConflict
+		case errors.Is(err, errSubagentPath):
+			status = http.StatusBadRequest
 		}
 		writeErr(c, status, err.Error())
 		return false
@@ -579,20 +577,31 @@ func (s *Server) saveSubagentFile(c *gin.Context, req subagentUpsertReq, owner, 
 	return true
 }
 
-func (s *Server) persistSubagent(ctx context.Context, req subagentUpsertReq, owner, scopeType, scopeID, name, disk, md string) error {
+func (s *Server) persistSubagent(ctx context.Context, req subagentUpsertReq, owner, scopeType, scopeID, name, disk string, importing bool) (string, error) {
 	path := "subagents/" + name + ".md"
-	return pgx.BeginFunc(ctx, s.db.Pool, func(tx pgx.Tx) error {
-		if req.ExpectedRevision != "" {
-			var current string
-			err := tx.QueryRow(ctx, `SELECT content FROM workspace_files
-				WHERE owner_id=$1 AND scope_type=$2 AND scope_id=$3 AND path=$4 FOR UPDATE`,
-				owner, scopeType, scopeID, path).Scan(&current)
-			if errors.Is(err, pgx.ErrNoRows) || err == nil && contentDigest(current) != req.ExpectedRevision {
-				return errSubagentChanged
+	var md string
+	err := s.mutateSubagentFile(ctx, owner, scopeType, scopeID, path, req.ExpectedRevision, func(tx pgx.Tx, current *string) error {
+		if req.CreateOnly {
+			if current != nil {
+				return errSubagentExists
 			}
-			if err != nil {
+			var deleted bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_files
+				WHERE owner_id=$1 AND scope_type=$2 AND scope_id=$3 AND path=$4)`,
+				owner, deletedSubagentScope(scopeType), scopeID, path).Scan(&deleted); err != nil {
 				return err
 			}
+			if importing && deleted {
+				return errSubagentExists
+			}
+			if !importing && !deleted && (fileExists(filepath.Join(disk, path)) || fileExists(filepath.Join(disk, "agents", name, "AGENT.md"))) {
+				return errSubagentExists
+			}
+		}
+		var err error
+		md, err = req.draftMarkdown(current, scopeType == scopeTypeWorkspace)
+		if err != nil {
+			return err
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO workspace_files (owner_id,scope_type,scope_id,path,content,updated_at)
 			VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (owner_id,scope_type,scope_id,path)
@@ -604,18 +613,13 @@ func (s *Server) persistSubagent(ctx context.Context, req subagentUpsertReq, own
 		if tag.RowsAffected() == 0 {
 			return errSubagentExists
 		}
-		if scopeType == scopeTypeWorkspace {
-			if _, err = tx.Exec(ctx, `UPDATE workspaces SET head_version=head_version+1, updated_at=$1
-				WHERE owner_id=$2 AND workspace_id=$3`, nowMillis(), owner, scopeID); err != nil {
-				return err
-			}
-		}
 		full := filepath.Join(disk, path)
-		if err = os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			return err
 		}
 		return os.WriteFile(full, []byte(md), 0o644)
 	})
+	return md, err
 }
 
 func (s *Server) subagentFromAgent(c *gin.Context) {
@@ -659,20 +663,37 @@ func (s *Server) subagentFromAgent(c *gin.Context) {
 
 func (s *Server) deleteSubagent(c *gin.Context) {
 	owner := currentResourceOwner(c)
-	agentID := c.Param("id")
-	a, err := s.loadAgent(c.Request.Context(), owner, agentID)
+	ws, a, err := s.resolveAgentWorkspace(c.Request.Context(), owner, c.Param("id"))
 	if err != nil {
 		writeErr(c, http.StatusNotFound, "agent not found")
 		return
 	}
 	name := c.Param("name")
-	if name == "" || strings.Contains(name, "..") {
-		writeTextErr(c, http.StatusBadRequest, "invalid name")
-		return
-	}
-	ws, _, _ := s.resolveAgentWorkspace(c.Request.Context(), owner, agentID)
 	scopeType, scopeID := a.resolveDefinitionScope()
-	_ = s.deleteWorkspaceFile(c.Request.Context(), owner, scopeType, scopeID, "subagents/"+name+".md", ws)
-	_ = os.RemoveAll(filepath.Join(ws, "agents", name))
+	if s.removeSubagent(c, owner, scopeType, scopeID, name, ws) {
+		_ = os.RemoveAll(filepath.Join(ws, "agents", name))
+	}
+}
+
+func (s *Server) removeSubagent(c *gin.Context, owner, scopeType, scopeID, name, disk string) bool {
+	if !validSkillDirectory(name) {
+		writeErr(c, http.StatusBadRequest, "invalid subagent name")
+		return false
+	}
+	expected, conditional := c.GetQuery("expectedRevision")
+	if conditional && expected == "" {
+		writeErr(c, http.StatusBadRequest, "expectedRevision cannot be empty")
+		return false
+	}
+	err := s.deleteSubagentFile(c.Request.Context(), owner, scopeType, scopeID, name, disk, expected)
+	if errors.Is(err, errSubagentChanged) {
+		writeErr(c, http.StatusConflict, err.Error())
+		return false
+	}
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return false
+	}
 	c.Status(http.StatusNoContent)
+	return true
 }

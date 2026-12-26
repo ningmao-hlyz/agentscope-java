@@ -41,6 +41,8 @@ tools/managed-native.sh cli workspace revisions
 
 The YAML header of `SKILL.md` needs `name: review` and `description`. Newly added MCP servers request approval on each call by default. Configure managed command and file access separately in the workspace sandbox permissions.
 
+For a custom subagent definition, read `GET /api/workspaces/{id}/subagents` and keep its `markdown` and `revision`. Save the edited Markdown with `PUT /api/workspaces/{id}/subagents/{name}` and a JSON body containing `markdown` and `expectedRevision`. Use `createOnly: true` for a new definition. The response contains the saved Markdown and its revision. To delete the version you reviewed, pass `?expectedRevision=...` to `DELETE` on the same route. If either edit conflicts, reload the definition and review the other change before retrying.
+
 Replace `REVISION` with the published revision. Check the agent's tools and verify the release in a new session. Return to the previous session to see that its binding is unchanged.
 
 ```bash

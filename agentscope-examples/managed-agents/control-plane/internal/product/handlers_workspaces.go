@@ -352,8 +352,8 @@ func (s *Server) deleteWorkspace(c *gin.Context) {
 		return
 	}
 	_, _ = s.db.Pool.Exec(c.Request.Context(),
-		`DELETE FROM workspace_files WHERE owner_id=$1 AND scope_type=$2 AND scope_id=$3`,
-		owner, scopeTypeWorkspace, id)
+		`DELETE FROM workspace_files WHERE owner_id=$1 AND scope_type IN ($2,$4) AND scope_id=$3`,
+		owner, scopeTypeWorkspace, id, deletedSubagentScope(scopeTypeWorkspace))
 	_ = os.RemoveAll(s.workspaceDiskRoot(owner, id))
 	c.Status(http.StatusNoContent)
 }
@@ -427,6 +427,14 @@ func (s *Server) wsDeleteFile(c *gin.Context) {
 	id := c.Param("id")
 	path := c.Query("path")
 	disk := s.workspaceDiskRoot(owner, id)
+	// File clients can delete the same child as the dedicated subagent editor.
+	if rel, err := cleanRelPath(path); err == nil && strings.HasPrefix(rel, "subagents/") && strings.HasSuffix(rel, ".md") {
+		name := strings.TrimSuffix(strings.TrimPrefix(rel, "subagents/"), ".md")
+		if validSkillDirectory(name) {
+			s.removeSubagent(c, owner, scopeTypeWorkspace, id, name, disk)
+			return
+		}
+	}
 	if err := s.deleteWorkspaceFile(c.Request.Context(), owner, scopeTypeWorkspace, id, path, disk); err != nil {
 		writeErr(c, http.StatusBadRequest, err.Error())
 		return
@@ -674,25 +682,28 @@ type subagentUpsertReq struct {
 	MaxIters         *int     `json:"maxIters"`
 	Tools            []string `json:"tools"`
 	WorkspaceMode    string   `json:"workspaceMode"`
-	WorkspacePath    string   `json:"workspacePath"`
-	InlineBody       string   `json:"inlineBody"`
+	WorkspacePath    *string  `json:"workspacePath"`
+	InlineBody       *string  `json:"inlineBody"`
+	Markdown         *string  `json:"markdown"`
 	SourceAgentID    string   `json:"sourceAgentId"`
 }
 
+type subagentWorkspace struct {
+	Mode string `yaml:"mode"`
+	Path string `yaml:"path,omitempty"`
+}
+
 type subagentFrontmatter struct {
-	Description string `yaml:"description"`
-	Workspace   struct {
-		Mode string `yaml:"mode"`
-		Path string `yaml:"path,omitempty"`
-	} `yaml:"workspace"`
-	Model    string    `yaml:"model,omitempty"`
-	MaxIters *int      `yaml:"maxIters,omitempty"`
-	Tools    *[]string `yaml:"tools,omitempty,flow"`
+	Description string            `yaml:"description"`
+	Workspace   subagentWorkspace `yaml:"workspace"`
+	Model       string            `yaml:"model,omitempty"`
+	MaxIters    *int              `yaml:"maxIters,omitempty"`
+	Tools       *[]string         `yaml:"tools,omitempty,flow"`
 }
 
 func buildSubagentMarkdown(req subagentUpsertReq) string {
 	front := subagentFrontmatter{Description: req.Description, Model: req.Model, MaxIters: req.MaxIters}
-	front.Workspace.Mode, front.Workspace.Path = req.WorkspaceMode, req.WorkspacePath
+	front.Workspace.Mode, front.Workspace.Path = req.WorkspaceMode, deref(req.WorkspacePath)
 	if front.Workspace.Mode == "" {
 		front.Workspace.Mode = "isolated"
 	}
@@ -700,15 +711,49 @@ func buildSubagentMarkdown(req subagentUpsertReq) string {
 		front.Tools = &req.Tools
 	}
 	header, _ := yaml.Marshal(front)
-	body := req.InlineBody
-	if body == "" {
-		body = req.Description
+	body := req.Description
+	if req.InlineBody != nil {
+		body = *req.InlineBody
 	}
 	return "---\n" + string(header) + "---\n\n" + strings.TrimSuffix(body, "\n") + "\n"
 }
 
+func (req subagentUpsertReq) draftMarkdown(current *string, managedWorkspace bool) (string, error) {
+	previous := markdownWorkspace(deref(current))
+	var md, path string
+	if req.Markdown != nil {
+		md = *req.Markdown
+		path = markdownWorkspace(md).Path
+	} else {
+		if req.ExpectedRevision != "" && req.WorkspacePath == nil && (req.WorkspaceMode == "" || req.WorkspaceMode == previous.Mode) {
+			req.WorkspacePath = &previous.Path
+		}
+		path = deref(req.WorkspacePath)
+		md = buildSubagentMarkdown(req)
+	}
+	if managedWorkspace && path != "" && path != previous.Path {
+		return "", errSubagentPath
+	}
+	return md, nil
+}
+
+// Read only the workspace setting. Raw YAML can include provider-specific fields.
+func markdownWorkspace(md string) subagentWorkspace {
+	var front struct{ Workspace subagentWorkspace }
+	header, ok := strings.CutPrefix(strings.ReplaceAll(md, "\r\n", "\n"), "---\n")
+	if ok {
+		if header, _, closed := strings.Cut(header, "\n---"); closed {
+			_ = yaml.Unmarshal([]byte(header), &front)
+		}
+	}
+	if front.Workspace.Mode == "" {
+		front.Workspace.Mode = "isolated"
+	}
+	return front.Workspace
+}
+
 func parseSubagentMarkdown(content string) gin.H {
-	out := gin.H{"revision": contentDigest(content), "description": "", "workspaceMode": "isolated"}
+	out := gin.H{"markdown": content, "revision": contentDigest(content), "description": "", "workspaceMode": "isolated"}
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	body := strings.TrimSpace(content)
 	if header, ok := strings.CutPrefix(content, "---\n"); ok {
@@ -780,7 +825,7 @@ func (s *Server) wsUpsertSubagent(c *gin.Context) {
 		writeErr(c, http.StatusBadRequest, "invalid body")
 		return
 	}
-	if req.Description == "" {
+	if req.Markdown == nil && req.Description == "" {
 		writeErr(c, http.StatusBadRequest, "description required")
 		return
 	}
@@ -792,12 +837,5 @@ func (s *Server) wsDeleteSubagent(c *gin.Context) {
 	id := c.Param("id")
 	name := c.Param("name")
 	disk := s.workspaceDiskRoot(owner, id)
-	if err := s.deleteWorkspaceFile(c.Request.Context(), owner, scopeTypeWorkspace, id,
-		"subagents/"+name+".md", disk); err != nil {
-		writeErr(c, http.StatusBadRequest, err.Error())
-		return
-	}
-	_ = s.bumpWorkspaceVersion(c.Request.Context(), owner, id)
-	s.rematerializeLinkedAgents(c.Request.Context(), owner, id)
-	c.Status(http.StatusNoContent)
+	s.removeSubagent(c, owner, scopeTypeWorkspace, id, name, disk)
 }

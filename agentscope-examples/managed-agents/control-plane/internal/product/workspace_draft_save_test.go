@@ -28,16 +28,23 @@ func TestWorkspaceDraftConditionalSaves(t *testing.T) {
 	s := resourceTestServer(t)
 	s.cfg.WorkspaceRoot = t.TempDir()
 	const owner = "draft-owner"
-	router := gin.New()
-	router.Use(func(c *gin.Context) { c.Set("resourceOwner", owner) })
-	s.registerWorkspaces(router)
-	s.registerWorkspace(router)
-	request := func(method, path string, body gin.H) *httptest.ResponseRecorder {
+	routerFor := func(replica *Server) *gin.Engine {
+		router := gin.New()
+		router.Use(func(c *gin.Context) { c.Set("resourceOwner", owner) })
+		replica.registerWorkspaces(router)
+		replica.registerWorkspace(router)
+		return router
+	}
+	router := routerFor(s)
+	send := func(router *gin.Engine, method, path string, body gin.H) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(mustJSON(body)))
 		req.Header.Set("Content-Type", "application/json")
 		resp := httptest.NewRecorder()
 		router.ServeHTTP(resp, req)
 		return resp
+	}
+	request := func(method, path string, body gin.H) *httptest.ResponseRecorder {
+		return send(router, method, path, body)
 	}
 	call := func(t *testing.T, method, path string, body gin.H, status int) map[string]any {
 		t.Helper()
@@ -132,6 +139,128 @@ func TestWorkspaceDraftConditionalSaves(t *testing.T) {
 			}
 		})
 	}
+	t.Run("recreate after another replica deletes", func(t *testing.T) {
+		replica := &Server{db: s.db, cfg: s.cfg}
+		replica.cfg.WorkspaceRoot = t.TempDir()
+		other := routerFor(replica)
+		child := path + "/subagents/cross-replica"
+		first := call(t, "PUT", child, gin.H{"createOnly": true, "description": "Original"}, 200)
+		deleted := send(other, "DELETE", child+"?expectedRevision="+first["revision"].(string), nil)
+		if deleted.Code != 204 {
+			t.Fatalf("delete: %d %s", deleted.Code, deleted.Body.String())
+		}
+		mirror := filepath.Join(s.workspaceDiskRoot(owner, "pack"), "subagents", "cross-replica.md")
+		if !fileExists(mirror) {
+			t.Fatal("expected stale file in the first replica")
+		}
+		call(t, "PUT", child, gin.H{"createOnly": true, "description": "Replacement"}, 200)
+		call(t, "PUT", child, gin.H{"createOnly": true, "description": "Duplicate"}, 409)
+	})
+
+	t.Run("raw markdown and revision preconditions", func(t *testing.T) {
+		child := path + "/subagents/raw"
+		md := "---\r\ndescription: 'Review' # keep\r\nproviderSpecific: true\r\n---\r\n\r\n  body  \r\n"
+		saved := call(t, "PUT", child, gin.H{"createOnly": true, "markdown": md}, 200)
+		revision := contentDigest(md)
+		if saved["markdown"] != md || saved["revision"] != revision {
+			t.Fatal(saved)
+		}
+		items := parseJSONRaw(request("GET", path+"/subagents", nil).Body.String()).([]any)
+		found := false
+		for _, item := range items {
+			child := item.(map[string]any)
+			if child["name"] == "raw" {
+				found = child["markdown"] == md && child["revision"] == revision
+			}
+		}
+		if !found {
+			t.Fatal("missing exact draft from list", items)
+		}
+		call(t, "PUT", child, gin.H{"createOnly": true, "markdown": "duplicate"}, 409)
+		updated := call(t, "PUT", child, gin.H{"expectedRevision": revision, "markdown": ""}, 200)
+		if updated["markdown"] != "" || updated["revision"] != contentDigest("") {
+			t.Fatal(updated)
+		}
+		call(t, "PUT", child, gin.H{"expectedRevision": revision, "markdown": "stale"}, 409)
+		head := call(t, "GET", path, nil, 200)["version"].(float64)
+		call(t, "DELETE", child+"?expectedRevision=", nil, 400)
+		call(t, "DELETE", child+"?expectedRevision="+revision, nil, 409)
+		if after := call(t, "GET", path, nil, 200)["version"]; after != head {
+			t.Fatalf("stale delete changed workspace head from %v to %v", head, after)
+		}
+		call(t, "DELETE", child+"?expectedRevision="+updated["revision"].(string), nil, 204)
+		if after := call(t, "GET", path, nil, 200)["version"]; after != head+1 {
+			t.Fatalf("successful delete advanced head from %v to %v", head, after)
+		}
+		call(t, "DELETE", child+"?expectedRevision="+updated["revision"].(string), nil, 409)
+		call(t, "DELETE", child, nil, 204)
+	})
+
+	t.Run("conditional delete races edit", func(t *testing.T) {
+		child := path + "/subagents/race"
+		old := call(t, "PUT", child, gin.H{"markdown": "first"}, 200)["revision"].(string)
+		results := make(chan int, 2)
+		go func() { results <- request("DELETE", child+"?expectedRevision="+old, nil).Code }()
+		go func() { results <- request("PUT", child, gin.H{"expectedRevision": old, "markdown": "second"}).Code }()
+		codes := map[int]int{}
+		for range 2 {
+			codes[<-results]++
+		}
+		if codes[409] != 1 || codes[200]+codes[204] != 1 {
+			t.Fatalf("edit/delete results: %v", codes)
+		}
+		content, ok, err := s.getWorkspaceFile(t.Context(), owner, scopeTypeWorkspace, "pack", "subagents/race.md")
+		if err != nil || ok != (codes[200] == 1) || ok && content != "second" {
+			t.Fatalf("edit/delete winner %v, stored %q, exists %t: %v", codes, content, ok, err)
+		}
+	})
+	t.Run("managed path and existing editable files", func(t *testing.T) {
+		child := path + "/subagents/legacy-path"
+		legacy := "---\ndescription: Legacy\nworkspace:\n  mode: isolated\n  path: old/place\n---\n"
+		call(t, "PUT", child, gin.H{"description": "Legacy", "workspacePath": "new/place"}, 400)
+		call(t, "PUT", child, gin.H{"markdown": legacy}, 400)
+		// Existing files can predate the form, or originate in another runtime.
+		call(t, "PUT", path+"/file", gin.H{"path": "subagents/legacy-path.md", "content": legacy}, 200)
+		grant := gin.H{"expectedRevision": contentDigest(legacy), "description": "Legacy", "inlineBody": "", "tools": []string{}}
+		saved := call(t, "PUT", child, grant, 200)
+		if saved["workspacePath"] != "old/place" || saved["inlineBody"] != "" || saved["hasInlineBody"] != false || mustJSON(saved["tools"]) != "[]" {
+			t.Fatal(saved)
+		}
+		raw := strings.ReplaceAll(legacy, "description: Legacy", "description: New # keep")
+		saved = call(t, "PUT", child, gin.H{"expectedRevision": saved["revision"], "markdown": raw}, 200)
+		call(t, "PUT", child, gin.H{"expectedRevision": saved["revision"], "markdown": strings.ReplaceAll(raw, "old/place", "new/place")}, 400)
+		call(t, "PUT", child, gin.H{"expectedRevision": saved["revision"], "description": "Changed", "workspacePath": "new/place"}, 400)
+		cleared := call(t, "PUT", child, gin.H{"expectedRevision": saved["revision"], "description": "Legacy fallback", "workspacePath": ""}, 200)
+		if _, ok := cleared["workspacePath"]; ok || cleared["inlineBody"] != "Legacy fallback" {
+			t.Fatal(cleared)
+		}
+	})
+	t.Run("release a deleted mirror but preserve never-migrated disk files", func(t *testing.T) {
+		disk := s.workspaceDiskRoot(owner, "pack")
+		mirror := filepath.Join(disk, "subagents", "disk-only.md")
+		if err := os.MkdirAll(filepath.Dir(mirror), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(mirror, []byte("disk original"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		child := path + "/subagents/disk-only"
+		create := gin.H{"createOnly": true, "markdown": "new"}
+		call(t, "PUT", child, create, 409)
+		if data, err := os.ReadFile(mirror); err != nil || string(data) != "disk original" {
+			t.Fatalf("disk-only definition %q: %v", data, err)
+		}
+		replica := &Server{db: s.db, cfg: s.cfg}
+		replica.cfg.WorkspaceRoot = t.TempDir()
+		resp := send(routerFor(replica), "DELETE", path+"/file?path=subagents/disk-only.md", nil)
+		if resp.Code != 204 {
+			t.Fatal(resp.Body.String())
+		}
+		saved := call(t, "PUT", child, create, 200)
+		if data, err := os.ReadFile(mirror); err != nil || string(data) != saved["markdown"] {
+			t.Fatalf("recreated mirror %q: %v", data, err)
+		}
+	})
 	t.Run("unmigrated agent child", func(t *testing.T) {
 		disk, _, err := s.resolveAgentWorkspace(t.Context(), owner, "agent")
 		if err != nil {
@@ -151,13 +280,29 @@ func TestWorkspaceDraftConditionalSaves(t *testing.T) {
 		if len(list) != 2 {
 			t.Fatalf("expected both the migrated and the existing child: %s", reply.Body.String())
 		}
+		found := false
 		for _, item := range list {
 			child := item.(map[string]any)
-			if child["name"] == "legacy" && child["inlineBody"] == "original instructions" && child["revision"] != "" {
-				return
+			if child["name"] == "legacy" {
+				found = child["inlineBody"] == "original instructions" && child["revision"] != ""
 			}
 		}
-		t.Fatal("legacy child was not available for edit", list)
+		if !found {
+			t.Fatal("legacy child was not available for edit", list)
+		}
+		// A different replica can still have the old agents/<name>/AGENT.md.
+		call(t, "DELETE", "/api/agents/agent/workspace/subagents/legacy", nil, 204)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("stale instructions"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		reply = request("GET", "/api/agents/agent/workspace/subagents", nil)
+		if reply.Code != 200 || strings.Contains(reply.Body.String(), "stale instructions") {
+			t.Fatalf("legacy import revived a deleted child: %d %s", reply.Code, reply.Body.String())
+		}
+		call(t, "PUT", "/api/agents/agent/workspace/subagents/legacy", gin.H{"createOnly": true, "description": "Recreated"}, 200)
 	})
 
 }
