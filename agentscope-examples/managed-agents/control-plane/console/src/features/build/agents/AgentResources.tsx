@@ -6,7 +6,7 @@ import type { ManagedAgentClient, ManagedDefinition, ManagedMemoryStore, Managed
 import { patchBuiltinConfigs } from "@/api/tools";
 import { fetchBuiltinToolCatalog, getWorkspaceTools, putWorkspaceTools } from "@/api/workspaces";
 import { BuiltinToolForm } from "@/components/ToolsCatalogPanel";
-import { editedFileText } from "@/lib/editedFileText";
+import { FileTextDraft } from "@/lib/fileTextDraft";
 import { submit, str } from "@/lib/formFields";
 import { Window, Load, type Action } from "@/features/personal/personal-settings";
 import "@/features/personal/personal.css";
@@ -163,7 +163,7 @@ function RawMarkdown({
   defaultValue = "",
   ...props
 }: TextareaHTMLAttributes<HTMLTextAreaElement> & { defaultValue?: string }) {
-  const [raw, setRaw] = useState(defaultValue);
+  const [draft, setDraft] = useState(() => FileTextDraft.from(defaultValue));
   return (
     <>
       <textarea
@@ -171,10 +171,10 @@ function RawMarkdown({
         defaultValue={defaultValue}
         onChange={e => {
           const { value, selectionEnd } = e.currentTarget;
-          setRaw(previous => editedFileText(previous, value, selectionEnd));
+          setDraft(previous => previous.edit(value, selectionEnd));
         }}
       />
-      <input type="hidden" name="markdown" value={raw} />
+      <input type="hidden" name="markdown" value={draft.serialize()} />
     </>
   );
 }
