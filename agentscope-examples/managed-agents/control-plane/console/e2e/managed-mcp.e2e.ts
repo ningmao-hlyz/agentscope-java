@@ -307,3 +307,50 @@ test('workspace toggles reflect every configured builtin group and keep its name
   await expect(toggle).not.toBeChecked();
   expect(state.attempts).toEqual([2]);
 });
+
+test('switching workspace mode keeps the isolated path after a shared save conflict', async ({ page }) => {
+  await workspaceFixture(page);
+  const path = ('nested-directory/'.repeat(20)) + 'review';
+  const child = { name: 'legacy', description: 'Review', workspaceMode: 'isolated', workspacePath: path, revision: 'r1' };
+  const writes: unknown[] = [];
+  await page.route('**/api/workspaces/review/subagents', route => route.fulfill({ json: [child] }));
+  await page.route('**/api/workspaces/review/subagents/legacy', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, json: { error: 'Subagent changed' } });
+  });
+  await page.goto('/managed/workspaces/review?tab=subagents');
+  await page.getByText('legacy', { exact: true }).click();
+  const field = page.getByPlaceholder('Leave blank to create a separate workspace automatically');
+  const shared = page.getByRole('radio', { name: 'Shared (with parent)' });
+  const isolated = page.getByRole('radio', { name: 'Isolated' });
+  await expect(field).toHaveValue(path);
+  await shared.check();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Subagent changed', { exact: true })).toBeVisible();
+  await isolated.check();
+  await expect(field).toHaveValue(path);
+  expect(writes[0]).toMatchObject({ workspaceMode: 'shared', workspacePath: '', expectedRevision: 'r1' });
+});
+
+test('saving a structured child refreshes the full list only when returning to it', async ({ page }) => {
+  await workspaceFixture(page);
+  let child = { name: 'reviewer', description: 'Original', workspaceMode: 'isolated', revision: 'r1' };
+  let reads = 0;
+  await page.route('**/api/workspaces/review/subagents', route => {
+    reads++;
+    return route.fulfill({ json: [child] });
+  });
+  await page.route('**/api/workspaces/review/subagents/reviewer', route => {
+    child = { ...child, ...route.request().postDataJSON(), revision: 'r2' };
+    return route.fulfill({ json: child });
+  });
+  await page.goto('/managed/workspaces/review?tab=subagents');
+  await page.getByText('reviewer', { exact: true }).click();
+  const opened = reads;
+  await page.getByPlaceholder('What this subagent does', { exact: false }).fill('Updated');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '← Back' }).click();
+  await expect(page.getByText('Updated', { exact: true })).toBeVisible();
+  expect(reads - opened).toBe(1);
+});

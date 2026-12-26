@@ -398,6 +398,8 @@ test('resource child editors preserve raw Markdown and reject conflicting saves 
   const file = 'subagents/review.md';
   await page.route('**/api/workspaces/pack/tools', route => route.fulfill({ json: { version: 1, tools: [], mcpServers: [] } }));
   await page.route('**/api/workspaces/pack/subagents', route => route.fulfill({ json: [child] }));
+  await page.route(url => url.pathname === '/api/workspaces/pack/file' && url.searchParams.get('path') === file,
+    route => route.fulfill({ json: { path: file, content: child.markdown, revision: child.revision } }));
   await page.route('**/api/workspaces/pack/subagents/review*', route => {
     const req = route.request();
     const body = req.method() === 'DELETE'
@@ -460,6 +462,8 @@ async function rawChildFixture(page: Page, tab: string, markdown: string) {
   const child = { name: 'review', revision: 'v1', markdown };
   const writes: { expectedRevision?: string; markdown: string }[] = [];
   await page.route('**/api/workspaces/pack/subagents', route => route.fulfill({ json: [child] }));
+  await page.route(url => url.pathname === '/api/workspaces/pack/file' && url.searchParams.get('path') === rawChildPath,
+    route => route.fulfill({ json: { path: rawChildPath, content: child.markdown, revision: child.revision } }));
   await page.route('**/api/workspaces/pack/subagents/review', route => {
     const body = route.request().postDataJSON();
     writes.push(body);
@@ -1039,4 +1043,56 @@ test('a late private save failure stays with the file that was being saved', asy
   expect((await done).status()).toBe(500);
   await text.fill('second draft');
   await expect(page.getByText(/Failed to write file/)).toHaveCount(0);
+});
+
+test('switching workspace files keeps unsaved text with the full source path', async ({ page }) => {
+  await fixture(page, 'managed');
+  const prefix = 'notes/' + ('读稿 & # '.repeat(12) + '/').repeat(4);
+  const first = prefix + 'plan+A.md', second = prefix + 'plan+B.md';
+  const file = ordinaryFileRoutes(first, 'first\r\n');
+  await file.install(page);
+  await page.route(url => url.searchParams.get('path') === second,
+    route => route.fulfill({ json: workspaceFile(second, 'second\n') }));
+  const dialog = await openResourceEditor(page, [first, second]);
+  const select = dialog.getByLabel('工作区文件');
+  const text = dialog.getByLabel('文件内容');
+  await select.selectOption(first);
+  await expect(text).toHaveValue('first\n');
+  await text.fill('unsaved\n');
+  await select.selectOption(second);
+  await expect(text).toHaveValue('second\n');
+  const copy = dialog.getByRole('textbox', { name: '未保存的草稿 · ' + first, exact: true });
+  await expect(copy).toHaveValue('unsaved\n');
+  await select.selectOption(first);
+  await expect(text).toHaveValue('first\n');
+  expect(file.attempts).toEqual([]);
+  await text.fill(await copy.inputValue());
+  await dialog.getByRole('button', { name: '保存草稿' }).click();
+  await expect(dialog.getByRole('status')).toContainText('已保存');
+  expect(file.attempts).toEqual([{ path: first, content: 'unsaved\r\n', expectedRevision: workspaceFile(first, 'first\r\n').revision }]);
+});
+
+test('browsing listed child files reads only the selected content', async ({ page }) => {
+  await fixture(page, 'managed');
+  const children = ['one', 'two'].map(name => ({ name, markdown: name + '\n', revision: 'rev-' + name }));
+  let lists = 0;
+  await page.route('**/api/workspaces/pack/subagents', route => {
+    lists++;
+    return route.fulfill({ json: children });
+  });
+  const reads: string[] = [];
+  await page.route(url => url.pathname === '/api/workspaces/pack/file', route => {
+    const path = new URL(route.request().url()).searchParams.get('path')!;
+    const child = children.find(c => path === 'subagents/' + c.name + '.md')!;
+    reads.push(path);
+    return route.fulfill({ json: { path, content: child.markdown, revision: child.revision } });
+  });
+  const paths = children.map(c => 'subagents/' + c.name + '.md');
+  const dialog = await openResourceEditor(page, paths);
+  for (const [i, path] of paths.entries()) {
+    await dialog.getByLabel('工作区文件').selectOption(path);
+    await expect(dialog.getByLabel('文件内容')).toHaveValue(children[i].markdown);
+  }
+  expect(lists).toBe(0);
+  expect(reads).toEqual(paths);
 });

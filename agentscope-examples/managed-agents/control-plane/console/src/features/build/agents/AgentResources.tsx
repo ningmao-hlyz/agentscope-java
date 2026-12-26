@@ -304,14 +304,10 @@ function DraftEditor({
           <Load
             key={path}
             read={async () => {
-              if (child) {
-                const draft = (await w.subagentDrafts()).find((s) => s.name === child);
-                if (!draft) throw Error("子 Agent 已变更，请刷新后核对");
-                return { text: draft.markdown, revision: draft.revision };
-              }
               if (!path) return { text: "", revision: null };
               if (skill) return { text: (await w.skill(path)).markdown, revision: null };
               const file = await readWorkspaceFile(w.id, path);
+              if (child && file.revision === null) throw Error("子 Agent 已变更，请刷新后核对");
               return { text: file.content, revision: file.revision };
             }}
           >
@@ -500,6 +496,11 @@ function WorkspaceTools({ w, act }: { w: ManagedWorkspace; act: Action }) {
     </Load>
   );
 }
+function rawFilePath(input: HTMLInputElement) {
+  const name = input.readOnly ? input.value : input.value.trim();
+  return input.name === "name" && name ? `subagents/${name}.md` : name;
+}
+
 export function AgentResources({
   client: c,
   id,
@@ -513,43 +514,50 @@ export function AgentResources({
 }) {
   const [workspace, select] = useState(""),
     [memory, choose] = useState("");
-  const openedForm = useRef<HTMLFormElement | null>(null);
-  const conflict = useRef<{ form: HTMLFormElement; path: string }>();
+  const openedForm = useRef<{ form: HTMLFormElement; input: HTMLInputElement; conflictPath?: string }>();
   const nextBackupId = useRef(0);
-  const [backups, setBackups] = useState<{ id: number; workspace: string; path: string; markdown: string }[]>([]);
-  const rawForm = useCallback((next: HTMLFormElement | null) => {
-    const failed = conflict.current;
-    if (!next && failed && failed.form === openedForm.current) {
-      const backup = {
-        id: nextBackupId.current++, workspace: failed.form.dataset.workspace!,
-        path: failed.path, markdown: str(new FormData(failed.form), "markdown"),
-      };
-      setBackups(previous => [
-        backup,
-        ...previous.filter(b => b.workspace !== backup.workspace || b.path !== backup.path || b.markdown !== backup.markdown),
-      ]);
-      conflict.current = undefined;
+  const [backups, setBackups] = useState<{
+    id: number;
+    workspace: string;
+    path: string;
+    markdown: string;
+    conflicted: boolean;
+    subagent: boolean;
+  }[]>([]);
+  const rawForm = useCallback((form: HTMLFormElement | null) => {
+    if (form) {
+      const input = form.querySelector<HTMLInputElement>('input[name="key"], input[name="name"]')!;
+      openedForm.current = { form, input };
+      return;
     }
-    openedForm.current = next;
+    const opened = openedForm.current;
+    openedForm.current = undefined;
+    if (!opened) return;
+    const { input, conflictPath } = opened;
+    const textarea = opened.form.querySelector("textarea")!;
+    if (conflictPath === undefined && input.value === input.defaultValue &&
+        textarea.value === textarea.defaultValue.replace(/\r\n?/g, "\n")) return;
+    const path = conflictPath ?? rawFilePath(input);
+    const backup = {
+      id: nextBackupId.current++, workspace: opened.form.dataset.workspace!, path,
+      markdown: str(new FormData(opened.form), "markdown"), conflicted: conflictPath !== undefined,
+      subagent: input.name === "name" || !!childFileName(path),
+    };
+    setBackups(previous => [
+      backup,
+      ...previous.filter(b => b.workspace !== backup.workspace || b.path !== path || b.subagent !== backup.subagent || b.markdown !== backup.markdown),
+    ]);
   }, []);
-  // Keep the last edits when this particular conflicted form closes or refreshes.
   function fileAction(act: Action): Action {
     return (task, note) => {
-      const form = openedForm.current;
+      const opened = openedForm.current;
       act(async () => {
         try {
           await task();
-          conflict.current = undefined;
+          if (openedForm.current === opened) openedForm.current = undefined;
         } catch (e) {
           if (!(e instanceof Fault || e instanceof ApiError) || e.status !== 409) throw e;
-          if (form && form === openedForm.current) {
-            const fields = form.elements;
-            const nameInput = fields.namedItem("name") as HTMLInputElement | null;
-            const keyInput = fields.namedItem("key") as HTMLInputElement | null;
-            const key = keyInput?.readOnly ? keyInput.value : keyInput?.value.trim();
-            const path = nameInput?.value ? `subagents/${nameInput.value}.md` : key;
-            if (path) conflict.current = { form, path };
-          }
+          if (opened) opened.conflictPath = rawFilePath(opened.input);
           // Window displays reload guidance for SDK conflicts.
           throw e instanceof Fault ? e : new Fault("CONFLICT", e.message, e.status);
         }
@@ -654,7 +662,7 @@ export function AgentResources({
                 {(items) => {
                   const selected = workspace || d.workspaceId || items[0]?.id,
                     w = selected && c.workspace(selected);
-                  const drafts = backups.filter(b => b.workspace === selected && (tab !== "子 Agent" || childFileName(b.path)));
+                  const drafts = backups.filter(b => b.workspace === selected && (tab !== "子 Agent" || b.subagent));
                   const rawEditor = { rawForm, initialPath: drafts[0]?.path };
                   const apply = async (version?: number) => {
                     if (w) {
@@ -739,7 +747,7 @@ export function AgentResources({
                           {(tab === "子 Agent" || tab === "工作区") && drafts.map(backup => (
                             <div key={backup.id}>
                               <label>
-                                冲突前的草稿 · {backup.path}
+                                {backup.conflicted ? "冲突前的草稿" : "未保存的草稿"} · {backup.path || "未命名"}
                                 <textarea readOnly rows={6} value={backup.markdown} />
                               </label>
                               <p>请在上方选择同一文件，对照最新内容手工合并后保存。</p>

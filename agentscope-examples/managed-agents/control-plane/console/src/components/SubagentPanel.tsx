@@ -259,7 +259,8 @@ function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: P
         maxIters: form.maxIters.trim() ? parseInt(form.maxIters, 10) : undefined,
         tools: grants,
         workspaceMode: form.workspaceMode,
-        workspacePath: form.workspacePath.trim(),
+        workspacePath: form.workspaceMode === 'isolated' ? form.workspacePath.trim()
+          : editing?.workspaceMode === 'shared' ? editing.workspacePath ?? '' : '',
         inlineBody: isNew && !form.inlineBody ? undefined : form.inlineBody,
       };
       const saved: SubagentInfo = workspaceId !== undefined
@@ -267,8 +268,8 @@ function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: P
         : await upsertSubagent(agentId, nameVal, req);
       if (!saved.revision) throw new Error('Missing saved subagent revision. Go back and reopen it.');
       setEditing(saved);
+      setForm(previous => ({ ...previous, workspacePath: saved.workspacePath ?? '' }));
       setFormOk(true);
-      await reload();
       await onChanged?.();
     } catch (e: unknown) {
       setFormErr(e instanceof Error ? e.message : 'Save failed');
@@ -438,7 +439,7 @@ function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: P
                 <input
                   type="radio"
                   checked={form.workspaceMode === 'shared'}
-                  onChange={() => setForm({ ...form, workspaceMode: 'shared', workspacePath: '' })}
+                  onChange={() => setForm({ ...form, workspaceMode: 'shared' })}
                 /> Shared (with parent)
               </label>
             </div>
