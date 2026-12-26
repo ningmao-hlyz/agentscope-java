@@ -133,8 +133,6 @@ const S: Record<string, React.CSSProperties> = {
   radioLabel: { display: 'flex', alignItems: 'center', gap: 4, fontSize: '0.9rem', color: '#334155', cursor: 'pointer' },
 };
 
-type ListedSubagent = SubagentInfo & { revision?: string; inlineBody?: string; parseError?: string };
-
 type View = 'list' | 'edit' | 'picker';
 
 interface FormState {
@@ -156,7 +154,7 @@ function grantText(tools?: string[]): string {
   return tools?.length === 0 ? '[]' : tools?.join(', ') ?? '';
 }
 
-function formFromInfo(info: ListedSubagent): FormState {
+function formFromInfo(info: SubagentInfo): FormState {
   return {
     name: info.name,
     description: info.description,
@@ -175,12 +173,12 @@ export default function SubagentPanel(props: Props) {
 
 function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: Props) {
   const [view, setView] = useState<View>('list');
-  const [items, setItems] = useState<ListedSubagent[]>([]);
+  const [items, setItems] = useState<SubagentInfo[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [form, setForm] = useState<FormState>(emptyForm());
-  const [editing, setEditing] = useState<ListedSubagent>();
+  const [editing, setEditing] = useState<SubagentInfo>();
   const isNew = editing === undefined;
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
@@ -213,7 +211,7 @@ function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: P
     setView('edit');
   }
 
-  function handleEdit(info: ListedSubagent) {
+  function handleEdit(info: SubagentInfo) {
     if (info.parseError || !info.revision) {
       setErr(info.parseError || 'Missing subagent revision. Reload before editing.');
       return;
@@ -250,7 +248,7 @@ function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: P
         else if (text === '[]') grants = [];
         else grants = text.split(',').map(tool => tool.trim()).filter(Boolean);
       }
-      const req: SubagentUpsertRequest & { createOnly: boolean; expectedRevision?: string } = {
+      const req: SubagentUpsertRequest = {
         createOnly: isNew,
         expectedRevision: editing?.revision,
         description: form.description.trim(),
@@ -258,12 +256,13 @@ function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: P
         maxIters: form.maxIters.trim() ? parseInt(form.maxIters, 10) : undefined,
         tools: grants,
         workspaceMode: form.workspaceMode,
-        workspacePath: form.workspacePath.trim() || undefined,
-        inlineBody: form.inlineBody.trim() || undefined,
+        workspacePath: form.workspacePath.trim(),
+        inlineBody: isNew && !form.inlineBody ? undefined : form.inlineBody,
       };
-      const saved: ListedSubagent = workspaceId !== undefined
+      const saved: SubagentInfo = workspaceId !== undefined
         ? await upsertWorkspaceResourceSubagent(workspaceId, nameVal, req)
         : await upsertSubagent(agentId, nameVal, req);
+      if (!saved.revision) throw new Error('Missing saved subagent revision. Go back and reopen it.');
       setEditing(saved);
       setFormOk(true);
       await reload();
@@ -276,15 +275,20 @@ function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: P
   }
 
   async function handleDelete() {
-    if (!form.name || !window.confirm(`Delete subagent "${form.name}"?`)) return;
+    if (!editing?.revision || !window.confirm(`Delete subagent "${form.name}"?`)) return;
+    setSaving(true);
+    setFormOk(false);
+    setFormErr(null);
     try {
-      if (workspaceId !== undefined) await deleteWorkspaceResourceSubagent(workspaceId, form.name);
-      else await deleteSubagent(agentId, form.name);
+      if (workspaceId !== undefined) await deleteWorkspaceResourceSubagent(workspaceId, editing.name, editing.revision);
+      else await deleteSubagent(agentId, editing.name, editing.revision);
       setView('list');
       await reload();
       await onChanged?.();
     } catch (e: unknown) {
       setFormErr(e instanceof Error ? e.message : 'Delete failed');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -429,7 +433,7 @@ function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: P
           </div>
           <p style={{ fontSize: 12, color: '#64748b' }}>Managed subagents inherit ordinary tools when Tools is blank. Enter [] to grant no business tools. Workspace file tools require an explicit grant from both parent and child.</p>
           <p style={{ fontSize: 12, color: '#64748b' }}>Hosted Codex and Qoder require Shared workspace mode. Codex inherits the parent permissions and does not accept per-subagent tool or iteration limits. Qoder uses the parent tool policy for an empty list. It accepts native tool names and maps max iterations to max turns. Managed runtimes also support isolated workspaces.</p>
-          {form.workspaceMode === 'isolated' && (
+          {form.workspaceMode === 'isolated' && (workspaceId === undefined || editing?.workspacePath) && (
             <div style={S.row}>
               <label style={S.fieldLabel}>Workspace path (optional)</label>
               <input
