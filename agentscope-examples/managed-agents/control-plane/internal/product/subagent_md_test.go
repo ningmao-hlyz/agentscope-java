@@ -29,7 +29,7 @@ func TestBuildAndParseSubagentMarkdown(t *testing.T) {
 		MaxIters:      &max,
 		Tools:         []string{"read_file", "grep_files"},
 		WorkspaceMode: "isolated",
-		InlineBody:    "You are a reviewer.\n",
+		InlineBody:    new("You are a reviewer.\n"),
 	})
 	if !strings.HasPrefix(md, "---\n") {
 		t.Fatalf("expected YAML frontmatter, got: %q", md[:40])
@@ -102,5 +102,19 @@ func TestChildFormDoesNotDiscardUnknownRestrictions(t *testing.T) {
 	info := parseSubagentMarkdown("---\ndescription: Review\ntools: []\ncustomPolicy: restricted\n---\nReview.")
 	if info["parseError"] == nil {
 		t.Fatal("a form edit could silently drop unrepresented frontmatter", info)
+	}
+}
+
+func TestAgentScopedChildPathRemainsEditable(t *testing.T) {
+	req := subagentUpsertReq{WorkspaceMode: "isolated", WorkspacePath: new("existing/child")}
+	md, err := req.draftMarkdown(nil, false)
+	if err != nil || parseSubagentMarkdown(md)["workspacePath"] != "existing/child" {
+		t.Fatalf("agent file path: %q, %v", md, err)
+	}
+	// The older editor drops the path field when the user switches to shared.
+	switched := subagentUpsertReq{ExpectedRevision: contentDigest(md), WorkspaceMode: "shared"}
+	next, err := switched.draftMarkdown(&md, false)
+	if err != nil || parseSubagentMarkdown(next)["workspacePath"] != nil {
+		t.Fatalf("shared child kept the isolated path: %q, %v", next, err)
 	}
 }

@@ -41,6 +41,8 @@ tools/managed-native.sh cli workspace revisions
 
 `SKILL.md` 的 YAML 头需要 `name: review` 和 `description`。新增 MCP 服务默认每次调用前询问用户。托管环境中的命令和文件权限可在工作区的沙箱工具权限中单独设置。
 
+编辑自定义子 Agent 定义时，先通过 `GET /api/workspaces/{id}/subagents` 取得 `markdown` 原文和 `revision`。向 `PUT /api/workspaces/{id}/subagents/{name}` 提交含 `markdown` 和 `expectedRevision` 的 JSON。新建时使用 `createOnly: true`。响应会返回保存的原文与版本。删除已审阅的版本时，在同一路由调用 `DELETE` 并附上 `?expectedRevision=...`。若遇版本冲突，重新读取定义并核对他人的更改后再提交。
+
 用发布结果中的版本号替换 `REVISION`。检查 Agent 的工具列表，在新会话中验证此次发布。回到原会话，已绑定的版本应保持不变。
 
 ```bash
