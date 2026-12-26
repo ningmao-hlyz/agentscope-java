@@ -201,6 +201,15 @@ const messageText = (msg?: Data) =>
     ?.filter((b: Data) => b.type === "text")
     .map((b: Data) => b.text)
     .join("") as string | undefined;
+const decimalSequence = /^[1-9]\d*$/;
+
+function notePosition(sequence: unknown): bigint | number {
+  if (typeof sequence === "string" && decimalSequence.test(sequence)) return BigInt(sequence);
+  // Keep legacy numeric positions readable. Unpositioned notes share a stable zero sort key.
+  if (typeof sequence === "number" || typeof sequence === "string") return Number(sequence) || 0;
+  return 0;
+}
+
 export function projectSession(
   view: Omit<ManagedView, "tenant" | "namespace">,
 ) {
@@ -249,11 +258,12 @@ export function projectSession(
   });
   const notes = Object.values(p.messages ?? {})
     .filter((m) => m.inputKind === "steer" || m.inputKind === "inject")
-    .sort((a, b) => Number(a.sequence) - Number(b.sequence))
-    .map((m) => ({
-      id: m.messageId,
-      turnId: m.turnId,
-      text: m.text ?? messageText(m.message),
+    .map((message) => ({ message, position: notePosition(message.sequence) }))
+    .sort((a, b) => a.position < b.position ? -1 : a.position > b.position ? 1 : 0)
+    .map(({ message }) => ({
+      id: message.messageId,
+      turnId: message.turnId,
+      text: message.text ?? messageText(message.message),
     }));
   return {
     sessionId: view.id,
@@ -1501,7 +1511,7 @@ export async function* watchSession(
           !event.cursor ||
           /[\r\n]/.test(event.cursor) ||
           typeof event.sequence !== "string" ||
-          !/^[1-9]\d*$/.test(event.sequence)
+          !decimalSequence.test(event.sequence)
         )
           throw new Fault("PROTOCOL", "Invalid session event");
         const next = BigInt(event.sequence);

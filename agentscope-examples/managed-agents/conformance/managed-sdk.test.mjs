@@ -124,6 +124,34 @@ test("only pending human confirmations address the logical turn", async (t) => {
   const a = snap.interactions[0];
   await session.approve(a.turnId, a.interactionId, false, "decision1");
 });
+async function snapshotNoteIds(t, positions) {
+  const wire = view("9007199254740993");
+  for (const [id, sequence] of positions) {
+    wire.snapshot.projection.messages[id] = {
+      messageId: id, threadId: "main", turnId: "turn", attempt: 1, revision: 1,
+      complete: true, text: id, requestId: "input-" + id, inputKind: "steer", sequence,
+      message: { schemaVersion: "1", messageId: id, role: "user", content: [{ type: "text", text: id }] },
+    };
+  }
+  t.mock.method(globalThis, "fetch", async () => Response.json(wire));
+  return (await session.snapshot()).notes.map((note) => note.id);
+}
+
+test("session snapshot orders notes by their full decimal sequences and optional positions", async (t) => {
+  const ids = await snapshotNoteIds(t, [
+    ["later", "9007199254740993"], ["missing"], ["earlier", "9007199254740992"],
+    ["also missing"], ["same position", "9007199254740992"], ["first", "9"],
+  ]);
+  assert.deepEqual(ids, ["missing", "also missing", "first", "earlier", "same position", "later"]);
+});
+
+test("session snapshot tolerates legacy note positions during sorting", async (t) => {
+  const ids = await snapshotNoteIds(t, [
+    ["missing"], ["null", null], ["unpositioned", "unknown"],
+    ["scientific", "1e2"], ["numeric", 12], ["decimal", "9"], ["fractional", "7.5"],
+  ]);
+  assert.deepEqual(ids, ["missing", "null", "unpositioned", "fractional", "decimal", "numeric", "scientific"]);
+});
 test("split SSE frames, duplicate suppression, preview and cursor continuity", async (t) => {
   let attempt = 0;
   t.mock.method(globalThis, "fetch", async (url, init) => {
