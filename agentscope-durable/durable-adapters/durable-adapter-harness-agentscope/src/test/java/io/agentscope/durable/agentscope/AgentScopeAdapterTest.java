@@ -4866,6 +4866,7 @@ class AgentScopeAdapterTest {
             assertEquals(1, results.size());
             assertEquals(callId, results.get(0).getId());
             assertEquals(ToolResultState.DENIED, results.get(0).getState());
+            assertEquals(ToolExecutionStatus.DENIED, turn.getToolCall(callId).status());
         }
     }
 

@@ -453,12 +453,7 @@ public final class DurableTypes {
 
         /** Derive the internal wait/signal key while preserving the native request ID. */
         public static String signalKey(String requestId) {
-            if (requestId == null
-                    || requestId.isBlank()
-                    || requestId.codePointCount(0, requestId.length())
-                            > DurableJson.MAX_TEXT_LENGTH)
-                throw new DurableException(
-                        DurableException.Code.INVALID, "Invalid interaction requestId");
+            DurableJson.providerCallId(requestId);
             if (requestId.length() <= DurableJson.MAX_TEXT_LENGTH - SIGNAL_PREFIX.length())
                 return SIGNAL_PREFIX + requestId;
             // A separate prefix keeps compact keys distinct from every literal short ID.

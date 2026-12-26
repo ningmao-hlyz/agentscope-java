@@ -123,6 +123,7 @@ import java.util.UUID;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 import jdk.jfr.Enabled;
@@ -788,9 +789,9 @@ public final class TransactionalSessionBackend implements SessionBackend {
         if (waiting.stream()
                 .noneMatch(view -> turn.waiting.key().equals(Interaction.effectiveSignalKey(view))))
             return List.of();
-        var answered = answeredKeys(turn);
+        var answered = interactionAnswered(state, turn);
         return waiting.stream()
-                .filter(view -> !answered.contains(Interaction.effectiveSignalKey(view)))
+                .filter(view -> !answered.test(view))
                 .map(
                         view ->
                                 new TurnBlocker(
@@ -805,11 +806,24 @@ public final class TransactionalSessionBackend implements SessionBackend {
     private static final Set<String> MANUAL_INTERACTIONS =
             Set.of("confirmation", "external_execution");
 
-    private static Set<String> answeredKeys(TurnData turn) {
-        return turn.signals.values().stream()
-                .filter(signal -> !turn.withdrawn.contains(signal.id()))
-                .map(Signal::key)
-                .collect(Collectors.toSet());
+    private static Predicate<JsonNode> interactionAnswered(State state, TurnData turn) {
+        var responses =
+                turn.signals.values().stream()
+                        .filter(signal -> !turn.withdrawn.contains(signal.id()))
+                        .collect(Collectors.groupingBy(Signal::key));
+        return interaction -> {
+            var matching = responses.get(Interaction.effectiveSignalKey(interaction));
+            if (matching == null) return false;
+            if (!"external_execution".equals(interaction.path("kind").asText())) return true;
+            // An older writer could reuse an approval's key for its manual result.
+            // Only a committed confirmation.applied identifies the earlier decision.
+            return matching.stream()
+                    .anyMatch(
+                            signal ->
+                                    !turn.consumed.contains(signal.id())
+                                            || !state.eventDigests.containsKey(
+                                                    confirmationAppliedId(turn.id, signal.id())));
+        };
     }
 
     private static boolean waitsForInteraction(TurnData turn) {
@@ -1262,7 +1276,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
                     if (turn.pendingInteractions.isEmpty()
                             || answerableOnly && (turn.status.terminal() || turn.cancel))
                         return List.of();
-                    Set<String> answered = answerableOnly ? answeredKeys(turn) : Set.of();
+                    var answered = answerableOnly ? interactionAnswered(s, turn) : null;
                     return turn.pendingInteractions.stream()
                             .map(s.interactions::get)
                             .filter(
@@ -1271,9 +1285,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
                                                     || (!v.path("automatic").asBoolean()
                                                             && MANUAL_INTERACTIONS.contains(
                                                                     v.path("kind").asText())
-                                                            && !answered.contains(
-                                                                    Interaction.effectiveSignalKey(
-                                                                            v))))
+                                                            && !answered.test(v)))
                             .map(v -> DurableJson.convert(v, Interaction.class))
                             .toList();
                 });
@@ -1373,12 +1385,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
                                 boolean structuredTool = ToolResponse.matches(value);
                                 if (structuredTool) DurableProtocol.validate("toolResponse", value);
                                 String waitKey = Interaction.effectiveSignalKey(interaction);
-                                if (turn.signals.values().stream()
-                                        .anyMatch(
-                                                v ->
-                                                        waitKey.equals(v.key())
-                                                                && !turn.withdrawn.contains(
-                                                                        v.id())))
+                                if (interactionAnswered(s, turn).test(interaction))
                                     throw error(
                                             DurableException.Code.CONFLICT,
                                             "Interaction already has a response");
@@ -4004,7 +4011,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
             throw error(DurableException.Code.INVALID, "Select exactly one tool ID");
         String id =
                 requestedId == null
-                        ? executionId(key, turnId, DurableJson.text(callId, "callId"))
+                        ? executionId(key, turnId, DurableJson.providerCallId(callId))
                         : DurableJson.text(requestedId, "executionId");
         return inspect(
                 key,
@@ -4652,6 +4659,10 @@ public final class TransactionalSessionBackend implements SessionBackend {
         }
     }
 
+    private static String confirmationAppliedId(String turnId, String signalId) {
+        return "confirmation-applied:" + DurableJson.hash(List.of(turnId, signalId));
+    }
+
     private static void appendApprovalApplied(State state, TurnData turn, Signal signal) {
         if (!Interaction.isSignalKey(signal.key()) || !signal.value().isBoolean()) return;
         var response = state.messages.get(inputMessageId(turn.id, signal.id(), "respond"));
@@ -4664,7 +4675,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
                 state,
                 turn,
                 new EventInput(
-                        "confirmation-applied:" + DurableJson.hash(List.of(turn.id, signal.id())),
+                        confirmationAppliedId(turn.id, signal.id()),
                         "confirmation.applied",
                         DurableJson.value(
                                 Map.of(
