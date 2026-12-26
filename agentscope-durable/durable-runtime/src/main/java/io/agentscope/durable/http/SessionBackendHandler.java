@@ -295,7 +295,8 @@ public final class SessionBackendHandler {
                                 ? backend.resourceSnapshot(
                                         lease,
                                         version,
-                                        List.of(get(p, "namespace", String[].class)))
+                                        SessionResources.Request.checkedNamespace(
+                                                List.of(get(p, "namespace", String[].class))))
                                 : backend.resourceSnapshot(lease, version);
             }
             case "checkpointResources" ->
