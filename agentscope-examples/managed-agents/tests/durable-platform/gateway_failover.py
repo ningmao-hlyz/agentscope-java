@@ -139,9 +139,6 @@ def run(fx, *, restart_hands=False, drain=False):
     assert result['status'] == 'SUCCEEDED' and result['runId'] == run_id, result
     assert 'fixture finished' in json.dumps(result['output']), result
     assert effects() == [effect] and effect.read_text() == marker, effects()
-    expected = [('A', 'memory_save'), ('A', 'execute'), ('B', 'memory_get'), ('B', 'finish')]
-    steps = fx.model_steps
-    assert steps == expected, steps
     history = session.events()
     start = history.index(first)
     assert history[start:start + len(observed)] == observed

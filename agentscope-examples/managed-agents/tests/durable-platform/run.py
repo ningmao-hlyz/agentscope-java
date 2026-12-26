@@ -314,17 +314,18 @@ class ReplicaFixture:
   self.gateway_proc = start('gateway', gateway, upstream=f'http://127.0.0.1:{public_route}')
   self.call = partial(call, endpoint=gateway)
 
- @property
- def model_steps(self):
-  return model_snapshot()[1]
-
  def route_states(self, primary, secondary):
   observations = {}
   def ready():
    for name, route in self.routes.items():
     observations[name] = route.snapshot()
-   return all(rows.get('replica-a', {}).get('state') == primary
-              and rows.get('replica-b', {}).get('state') == secondary for rows in observations.values())
+   for name, rows in observations.items():
+    healthy = 'L7OK' if name == 'public' else 'L4OK'
+    for replica, expected in [('replica-a', primary), ('replica-b', secondary)]:
+     row = rows.get(replica, {})
+     if row.get('state') != expected or (expected == 'UP' and row.get('check') != healthy):
+      return False
+   return True
   try:
    wait_for(ready, f'HAProxy {primary}/{secondary}', 15)
   except AssertionError as error:
@@ -400,6 +401,10 @@ with ExitStack() as cleanup:
   assert all(not any((RUN / name).iterdir()) for name in ('A', 'B'))
 counts, model_steps = model_snapshot()
 assert all(step != 'pending' for _, step in model_steps), model_steps
+if args.scenario in ('gateway-failover', 'haproxy-drain'):
+ assert model_steps == [('A', 'memory_save'), ('A', 'execute'), ('B', 'memory_get'), ('B', 'finish')], model_steps
+elif args.scenario == 'active-lease':
+ assert model_steps == [('A', 'finish'), ('A', 'disconnected'), ('B', 'finish')], model_steps
 
 print(json.dumps({**result, 'scenario': args.scenario, 'status': 'passed', 'models': counts, 'modelSteps': model_steps,
                   'directory': str(RUN), 'schema': schema}), flush=True)

@@ -46,7 +46,7 @@ python3 agentscope-examples/managed-agents/tests/durable-platform/run.py --works
 
 ## Gateway 切换与活跃租约接管
 
-使用没有挂载 `/workspace` 的 POSIX 普通用户。夹具会实际验证两个副本各自的工作目录拒绝写入。`--haproxy-drain` 和 `--active-lease` 需要 PATH 中有 `haproxy`。每个场景都沿用原 Gateway 地址。
+使用没有挂载 `/workspace` 的 POSIX 普通用户。夹具会实际验证两个副本各自的工作目录拒绝写入。`--haproxy-drain` 和 `--active-lease` 需要 PATH 中有 `haproxy`。夹具等待 HTTP 和 TCP 健康检查成功后才向副本发起请求。每个场景都沿用原 Gateway 地址。
 
 | 命令选项 | 故障与验收条件 |
 | --- | --- |

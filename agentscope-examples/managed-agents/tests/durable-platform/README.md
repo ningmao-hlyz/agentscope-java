@@ -50,7 +50,7 @@ The final JSON includes both process IDs, the database schema, session IDs and r
 
 ## Gateway and lease failover
 
-Use an unprivileged POSIX account with no `/workspace` mount. The fixture tests that each replica's working directory rejects a write. Both `--haproxy-drain` and `--active-lease` require `haproxy` on PATH. The Gateway address stays the same throughout each scenario.
+Use an unprivileged POSIX account with no `/workspace` mount. The fixture tests that each replica's working directory rejects a write. Both `--haproxy-drain` and `--active-lease` require `haproxy` on PATH. The fixture waits for successful HTTP and TCP health checks before routing to a replica. The Gateway address stays the same throughout each scenario.
 
 | Command option | Fault and expected result |
 | --- | --- |
