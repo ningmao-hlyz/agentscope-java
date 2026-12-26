@@ -94,6 +94,7 @@ export interface AgentDefinition {
   tools?: AgentToolset[];
   mcpServers?: McpServerSpec[];
   skills?: SkillRef[];
+  multiagent?: Record<string, unknown> | null;
   scope: 'global' | 'user';
   ownerId?: string;
   createdAt: number;
@@ -147,6 +148,7 @@ export interface AgentCreateRequest {
   tools?: AgentToolset[];
   mcpServers?: McpServerSpec[];
   skills?: SkillRef[];
+  multiagent?: Record<string, unknown> | null;
   workspacePath?: string;
   /** First-class Workspace to link (skills/tools/AGENTS.md source). */
   workspaceId?: string;
@@ -232,30 +234,46 @@ export async function createAgent(req: AgentCreateRequest): Promise<AgentDefinit
     : catalogToDefinition(body.agent, body.binding?.kind ?? runtimeKind);
 }
 
+/** The definition API keys each built-in toolset by type and mcpServerName. */
+export function builtinToolsetIssue(tools?: AgentToolset[]): string | undefined {
+  const names = new Set<string>();
+  for (const group of tools ?? []) {
+    if (group.type !== 'agent_toolset') continue;
+    const name = group.mcpServerName ?? '';
+    if (names.has(name)) return 'Duplicate agent_toolset groups. Repair the duplicate groups in the definition before editing tools.';
+    names.add(name);
+  }
+}
+
 export async function updateAgent(
   id: string,
   req: AgentCreateRequest,
+  snapshot?: AgentDefinition,
 ): Promise<AgentDefinition> {
   // Definition editors update different slices independently. Materialize a
   // complete definition before PATCH so an omitted tools/skills/workspace
   // field cannot erase configuration owned by another editor.
-  const current = await getAgent(id);
+  const current = snapshot ?? await getAgent(id);
+  const tools = req.tools ?? current.tools;
+  const issue = builtinToolsetIssue(tools);
+  if (issue) throw new Error(issue);
   const complete = {
     name: req.name || current.name,
     description: req.description ?? current.description,
     system: req.system ?? current.system,
     model: req.model ?? current.model,
     maxIters: req.maxIters ?? current.maxIters,
-    tools: req.tools ?? current.tools,
+    tools,
     mcpServers: req.mcpServers ?? current.mcpServers,
     skills: req.skills ?? current.skills,
+    multiagent: req.multiagent === undefined ? current.multiagent : req.multiagent,
     workspacePath: req.workspacePath ?? current.workspacePath,
     workspaceId: req.workspaceId ?? current.workspaceId,
     workspaceBinding: req.workspaceBinding !== undefined ? req.workspaceBinding : req.workspaceId !== undefined && req.workspaceId !== current.workspaceId ? (req.workspaceId ? { version: 0, overrides: [], instructions: current.workspaceBinding?.instructions ?? current.system ?? '' } : null) : current.workspaceBinding ? {
       ...current.workspaceBinding,
       instructions: req.system !== undefined ? req.system : current.workspaceBinding.instructions,
       overrides: [...new Set([...current.workspaceBinding.overrides, ...(req.tools !== undefined ? ['tools'] : []), ...(req.mcpServers !== undefined ? ['mcpServers'] : []), ...(req.skills !== undefined ? ['skills'] : [])])],
-    } : undefined,
+    } : current.workspaceBinding,
     defaultEnvironmentId: req.defaultEnvironmentId ?? current.defaultEnvironmentId,
     defaultVaultIds: req.defaultVaultIds ?? current.defaultVaultIds,
     defaultMemoryStoreIds: req.defaultMemoryStoreIds ?? current.defaultMemoryStoreIds,

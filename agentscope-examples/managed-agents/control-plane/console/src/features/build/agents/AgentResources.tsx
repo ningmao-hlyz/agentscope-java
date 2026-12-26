@@ -2,7 +2,10 @@
 // Licensed under the Apache License, Version 2.0.
 import { useState } from "react";
 import { Plus } from "lucide-react";
-import type { ManagedAgentClient, ManagedDefinition, ManagedMemoryStore, ManagedWorkspace, Data } from "@agentscope-ai/managed-agents-sdk";
+import type { ManagedAgentClient, ManagedDefinition, ManagedMemoryStore, ManagedWorkspace } from "@agentscope-ai/managed-agents-sdk";
+import { patchBuiltinConfigs } from "@/api/tools";
+import { fetchBuiltinToolCatalog, getWorkspaceTools, putWorkspaceTools } from "@/api/workspaces";
+import { BuiltinToolForm } from "@/components/ToolsCatalogPanel";
 import { submit, str } from "@/lib/formFields";
 import { Window, Load, type Action } from "@/features/personal/personal-settings";
 import "@/features/personal/personal.css";
@@ -208,8 +211,7 @@ function SubagentEditor({ w, act }: { w: ManagedWorkspace; act: Action }) {
                 />
                 <p>
                   工具权限按 tools
-                  列表限制，空列表表示不授予业务工具。省略此字段会继承主 Agent
-                  的工具配置。
+                  列表限制，空列表表示不授予业务工具。省略时继承普通工具。Durable 工作区文件工具需由主 Agent 启用，再在此逐项填写工具名。
                 </p>
                 <div className="row">
                   <button className="primary">保存子 Agent</button>
@@ -431,69 +433,20 @@ function McpEditor({ w, act }: { w: ManagedWorkspace; act: Action }) {
   );
 }
 
-function SandboxTools({ w, act }: { w: ManagedWorkspace; act: Action }) {
+function WorkspaceTools({ w, act }: { w: ManagedWorkspace; act: Action }) {
   return (
-    <Load read={() => w.tools()}>
-      {({ tools, mcpServers }) => {
-        const entry = tools.find((t) => t.type === "agent_toolset");
-        const keys = ["execute", "read_file", "write_file"];
-        const configs: Data[] = entry?.configs ?? [];
-        return (
-          <form
-            onSubmit={submit((f) =>
-              act(async () => {
-                const next = keys.map((name) => {
-                  const policy = str(f, name);
-                  return {
-                    ...configs.find((x) => x.name === name),
-                    name,
-                    enabled: policy !== "deny",
-                    permissionPolicy: { type: policy },
-                  };
-                });
-                await w.setTools({
-                  mcpServers,
-                  tools: [
-                    ...tools.filter((t) => t !== entry),
-                    {
-                      ...entry,
-                      type: "agent_toolset",
-                      defaultConfig: entry?.defaultConfig ?? { enabled: false },
-                      configs: [
-                        ...configs.filter((x) => !keys.includes(x.name)),
-                        ...next,
-                      ],
-                    },
-                  ],
-                });
-              }, "沙箱权限已保存到草稿"),
-            )}
-          >
-            <small>权限只作用于托管环境中的工具。</small>
-            {keys.map((name, i) => {
-              const config = configs.find((x) => x.name === name);
-              const enabled =
-                config?.enabled ?? entry?.defaultConfig?.enabled ?? true;
-              const policy = enabled
-                ? (config?.permissionPolicy?.type ??
-                  entry?.defaultConfig?.permissionPolicy?.type ??
-                  "always_allow")
-                : "deny";
-              return (
-                <label key={name}>
-                  {["执行命令", "读取文件", "写入文件"][i]}
-                  <select name={name} defaultValue={policy}>
-                    <option value="deny">禁用</option>
-                    <option value="always_ask">每次询问</option>
-                    <option value="always_allow">允许调用</option>
-                  </select>
-                </label>
-              );
-            })}
-            <button>保存沙箱权限</button>
-          </form>
-        );
-      }}
+    <Load read={() => Promise.all([getWorkspaceTools(w.id), fetchBuiltinToolCatalog()])}>
+      {([{ version, tools, mcpServers }, catalog]) => (
+        <BuiltinToolForm
+          workspaceDraft
+          catalog={catalog.filter(tool => tool.group === "filesystem" || tool.group === "workspace")}
+          tools={tools}
+          onSave={updates => act(
+            () => putWorkspaceTools(w.id, patchBuiltinConfigs(tools, updates), mcpServers, version),
+            "工具权限已保存到草稿",
+          )}
+        />
+      )}
     </Load>
   );
 }
@@ -689,8 +642,8 @@ export function AgentResources({
                           )}
                           {tab === "工作区" && (
                             <details>
-                              <summary>沙箱工具权限</summary>
-                              <SandboxTools w={w} act={act} />
+                              <summary>沙箱与 Durable 工作区文件权限</summary>
+                              <WorkspaceTools w={w} act={act} />
                             </details>
                           )}
                           {tab === "工作区" && (

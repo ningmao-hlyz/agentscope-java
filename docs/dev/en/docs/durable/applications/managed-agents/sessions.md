@@ -90,6 +90,8 @@ Signing in and loading the console for the first time still require the control 
 
 ## Give an agent persistent working files
 
+In the console, open the agent definition’s **Tools** tab and select **+ Add / configure**. Enable reading and writing separately. The settings also appear under **Builtin toolset** in a workspace draft. Publish the draft before binding an agent to its revision.
+
 Enable `workspace_read_file` and `workspace_write_file` individually in the agent toolset. For example, this definition lets the model read its files and asks before a write:
 
 ```json

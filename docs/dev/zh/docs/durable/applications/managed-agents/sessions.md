@@ -90,6 +90,8 @@ Agent Service 分别校验用户访问权限和已受理任务的执行授权。
 
 ## 让 Agent 保存跨轮工作文件
 
+在控制台的 Agent 定义中打开 **Tools** 页签，再选 **+ Add / configure**。读写开关可以分别设置。工作区草稿的 **Builtin toolset** 也提供这两个工具。先发布草稿，再让 Agent 绑定对应版本。
+
 在 Agent 工具集中分别启用 `workspace_read_file` 和 `workspace_write_file`。下面的配置允许模型读取自己的文件，并要求写入前获得确认。
 
 ```json

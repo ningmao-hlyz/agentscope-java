@@ -14,30 +14,53 @@
  * limitations under the License.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
 // API fixtures keep this check independent of live accounts, credentials and MCP providers.
-test('workspace MCP editor persists scoped policies and removes their server binding', async ({ page }) => {
+async function workspaceFixture(page: Page, editable = true) {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   let definition: { tools: unknown[]; mcpServers: unknown[] } = { tools: [], mcpServers: [] };
+  let version = 1;
+  const attempts: number[] = [];
   const token = `test.${Buffer.from(JSON.stringify({ username: 'alice', roles: ['admin'] })).toString('base64url')}.test`;
   await page.addInitScript(token => localStorage.setItem('managed_agents_token', token), token);
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (!path.startsWith('/api/')) return route.continue();
     const json = (value: unknown) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(value) });
-    if (path === '/api/auth/me') return json({ username: 'alice', roles: ['admin'], isAdmin: true });
+    if (path === '/api/auth/dev-session') return route.fulfill({ status: 404 });
+    if (path === '/api/auth/me') return json({ userId: 'alice', username: 'alice', roles: ['admin'], isAdmin: true });
     if (path === '/api/v1/me/scope') return json({ tenant: 'default', namespace: 'default', mode: 'single', selectorVisible: false, namespaces: [{ tenant: 'default', name: 'default', roles: ['admin', 'developer', 'operator', 'member'] }] });
+    if (path.endsWith('/resources/workspace/review/access')) return json({ decisions: [{ action: 'edit', allowed: editable }] });
     if (path === '/api/workspaces/review/revisions' || path === '/api/workspaces/review/agents') return json({ items: [] });
     if (path === '/api/workspaces/review') return json({ id: 'review', name: 'Managed MCP review', version: 1 });
+    if (path === '/api/toolsets/builtin') return json([{ id: 'workspace_read_file', requiresExplicitEnable: true }]);
+    if (path === '/api/toolsets/mcp-catalog') return json([{ id: 'docs', name: 'Docs', url: 'https://docs.example/mcp' }]);
     if (path === '/api/workspaces/review/tools') {
-      if (route.request().method() === 'PUT') definition = route.request().postDataJSON();
-      return json(definition);
+      if (route.request().method() === 'PUT') {
+        const { expectedVersion, tools, mcpServers } = route.request().postDataJSON();
+        attempts.push(expectedVersion);
+        if (expectedVersion !== version) {
+          return route.fulfill({ status: 409, json: { error: 'Workspace draft changed. Reload the tools and reapply your change.' } });
+        }
+        definition = { tools, mcpServers };
+        version++;
+      }
+      return json({ ...definition, version });
     }
     if (path.endsWith('/file')) return json({ content: '', path: 'AGENTS.md' });
     return json([]);
   });
+  return {
+    errors, attempts,
+    get definition() { return definition; },
+    concurrentSave(next: typeof definition) { definition = next; version++; },
+  };
+}
+
+test('workspace MCP editor persists scoped policies and removes their server binding', async ({ page }, testInfo) => {
+  const state = await workspaceFixture(page);
   await page.goto('/managed/workspaces/review?tab=tools');
   await page.getByRole('button', { name: 'Add connection', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('crm');
@@ -45,11 +68,11 @@ test('workspace MCP editor persists scoped policies and removes their server bin
   await page.getByRole('button', { name: 'Add tool override' }).click();
   await page.getByRole('textbox', { name: 'Tool 1 name' }).fill('search');
   await page.getByRole('combobox', { name: 'Tool 1 permission' }).selectOption('always_allow');
-  await page.screenshot({ path: '/tmp/managed-mcp-editor.png', fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('managed-mcp-editor.png'), fullPage: true });
   await page.getByRole('button', { name: 'Save connection', exact: true }).click();
   await expect(page.getByText('crm', { exact: true })).toBeVisible();
-  expect(definition.mcpServers).toEqual([expect.objectContaining({ name: 'crm', transport: 'http', required: true })]);
-  expect(definition.tools).toEqual([{
+  expect(state.definition.mcpServers).toEqual([expect.objectContaining({ name: 'crm', transport: 'http', required: true })]);
+  expect(state.definition.tools).toEqual([{
     type: 'mcp_toolset', mcpServerName: 'crm',
     defaultConfig: { enabled: false, permissionPolicy: { type: 'always_ask' } },
     configs: [{ name: 'search', enabled: true, permissionPolicy: { type: 'always_allow' } }],
@@ -58,7 +81,7 @@ test('workspace MCP editor persists scoped policies and removes their server bin
   await expect(page.getByText('crm', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(page.getByText('crm', { exact: true })).toHaveCount(0);
-  expect(definition).toEqual({ tools: [], mcpServers: [] });
+  expect(state.definition).toEqual({ tools: [], mcpServers: [] });
   await page.setViewportSize({ width: 620, height: 900 });
   await page.getByRole('button', { name: 'Add connection', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('local-docs');
@@ -67,7 +90,119 @@ test('workspace MCP editor persists scoped policies and removes their server bin
   await page.getByLabel('Command', { exact: true }).fill('node');
   await page.getByLabel('Arguments, one per line').fill('server.js');
   await page.getByRole('button', { name: 'Save connection', exact: true }).click();
-  expect(definition.mcpServers).toEqual([expect.objectContaining({ name: 'local-docs', transport: 'stdio', command: 'node', args: ['server.js'] })]);
+  expect(state.definition.mcpServers).toEqual([expect.objectContaining({ name: 'local-docs', transport: 'stdio', command: 'node', args: ['server.js'] })]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  expect(errors).toEqual([]);
+  expect(state.errors).toEqual([]);
+});
+
+test('failed tool load and stale MCP edits require an explicit reload', async ({ page }) => {
+  const state = await workspaceFixture(page);
+  await page.route('**/api/workspaces/review/tools', route => route.fulfill({ status: 503 }), { times: 1 });
+  await page.goto('/managed/workspaces/review?tab=tools');
+  const toggle = page.getByRole('checkbox', { name: /workspace_read_file/ });
+  const configure = page.getByRole('button', { name: 'Configure connection' });
+  await expect(page.getByRole('button', { name: 'Reload tools' })).toBeVisible();
+  await expect(toggle).toBeDisabled();
+  await expect(configure).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Add connection' })).toHaveCount(0);
+  expect(state.attempts).toEqual([]);
+
+  await page.getByRole('button', { name: 'Reload tools' }).click();
+  await configure.click();
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('docs');
+  const toolset = { type: 'agent_toolset', defaultConfig: { enabled: false, permissionPolicy: { type: 'deny' } },
+    configs: [{ name: 'read_file', enabled: false, permissionPolicy: { type: 'deny' } }] };
+  const server = { name: 'crm', transport: 'http', url: 'https://crm.example/mcp' };
+  state.concurrentSave({ tools: [toolset], mcpServers: [server] });
+  await page.getByRole('button', { name: 'Save connection' }).click();
+  await expect(page.getByRole('button', { name: 'Reload tools' })).toBeVisible();
+  await expect(toggle).toBeDisabled();
+  expect(state.definition).toEqual({ tools: [toolset], mcpServers: [server] });
+  await page.getByRole('button', { name: 'Reload tools' }).click();
+  await expect(page.getByText('crm', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save connection' })).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect.poll(() => state.attempts).toEqual([1, 2]);
+  expect(state.definition.tools).toEqual([{ ...toolset, configs: [...toolset.configs, { name: 'workspace_read_file', enabled: true }] }]);
+  expect(state.definition.mcpServers).toEqual([server]);
+});
+
+test('workspace edit decision gates draft controls', async ({ page }) => {
+  const state = await workspaceFixture(page, false);
+  await page.goto('/managed/workspaces/review?tab=tools');
+  await expect(page.getByRole('checkbox', { name: /workspace_read_file/ })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Configure connection' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Add connection' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Subagents', exact: true }).click();
+  await expect(page.getByText('No subagents configured yet.')).toBeVisible();
+  await expect(page.getByRole('button', { name: '+ New' })).toHaveCount(0);
+  expect(state.attempts).toEqual([]);
+});
+
+test('subagent edits round-trip omitted and empty grants, and Add never edits a duplicate', async ({ page }) => {
+  await workspaceFixture(page);
+  const children = ['inherit', 'none'].map(name => ({
+    name, description: 'Original', workspaceMode: 'shared', inlineBody: 'Keep instructions', revision: 'original',
+    ...(name === 'none' ? { tools: [] } : {}),
+  }));
+  const writes: Record<string, unknown>[] = [];
+  await page.route('**/api/workspaces/review/subagents', route => route.fulfill({ json: children }));
+  await page.route('**/api/workspaces/review/subagents/*', route => {
+    const name = new URL(route.request().url()).pathname.split('/').pop();
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    return route.fulfill({ json: { ...body, name, revision: 'saved' } });
+  });
+  await page.goto('/managed/workspaces/review?tab=subagents');
+  for (const child of children) {
+    await page.getByText(child.name, { exact: true }).click();
+    await expect(page.getByLabel('Tools (comma-separated)')).toHaveValue(child.tools ? '[]' : '');
+    await page.getByPlaceholder('What this subagent does', { exact: false }).fill('Updated');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    expect(writes.at(-1)).toMatchObject({ createOnly: false, expectedRevision: 'original', inlineBody: child.inlineBody });
+    if (child.tools) expect(writes.at(-1)?.tools).toEqual([]);
+    else expect(writes.at(-1)).not.toHaveProperty('tools');
+    await page.getByRole('button', { name: '← Back' }).click();
+  }
+  await page.getByRole('button', { name: '+ New' }).click();
+  await page.getByPlaceholder('e.g. code-reviewer').fill('none');
+  await page.getByPlaceholder('What this subagent does', { exact: false }).fill('Duplicate');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText(/already exists/)).toBeVisible();
+  expect(writes).toHaveLength(2);
+
+  await page.getByPlaceholder('e.g. code-reviewer').fill('new-child');
+  await page.getByLabel('Tools (comma-separated)').fill('[]');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  expect(writes.at(-1)).toMatchObject({ createOnly: true, tools: [] });
+  expect(writes.at(-1)).not.toHaveProperty('expectedRevision');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => writes.at(-1)?.expectedRevision).toBe('saved');
+});
+
+test('existing workspace with null declarations can be edited after both fields load', async ({ page }) => {
+  await workspaceFixture(page);
+  let reads = 0;
+  let saved: Record<string, unknown> | undefined;
+  await page.route('**/api/workspaces/review/tools', route => {
+    if (route.request().method() === 'PUT') {
+      saved = route.request().postDataJSON();
+      return route.fulfill({ json: { ...saved, version: 8 } });
+    }
+    reads++;
+    return route.fulfill({ json: reads === 1 ? { version: 7, tools: null } : { version: 7, tools: null, mcpServers: null } });
+  });
+  await page.goto('/managed/workspaces/review?tab=tools');
+  const toggle = page.getByRole('checkbox', { name: /workspace_read_file/ });
+  await expect(page.getByRole('alert')).toContainText('Incomplete workspace tools');
+  await expect(toggle).toBeDisabled();
+  await page.getByRole('button', { name: 'Reload tools' }).click();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  expect(saved).toEqual({
+    expectedVersion: 7, tools: [{ type: 'agent_toolset', configs: [{ name: 'workspace_read_file', enabled: true }] }], mcpServers: [],
+  });
 });
