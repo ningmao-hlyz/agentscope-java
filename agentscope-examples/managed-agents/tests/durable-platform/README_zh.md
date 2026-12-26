@@ -52,7 +52,7 @@ python3 agentscope-examples/managed-agents/tests/durable-platform/run.py --works
 | --- | --- |
 | `--gateway-failover` | 已批准的工具产生第一次副作用后仍在等待。夹具终止 A 并让后续 TCP 连接转到已启动的 B。客户端用 A 的最后一个 SSE 游标收到下一条事件。同一 Run 成功结束，工具副作用只发生一次。 |
 | `--gateway-failover --restart-hands` | 先确认旧 Hands 退出，再放行工具。新的 Hands 恢复工具结果。`--gateway-failover` 也接受 `DURABLE_TEST_RESTART_HANDS=1`。 |
-| `--haproxy-drain` | A 停止后由 HAProxy 健康检查自动摘流。Gateway 和 Hands 都访问 B。同一 Run 完成，工具结果只应用一次。 |
+| `--haproxy-drain` | A 停止后由 HAProxy 健康检查自动摘流。Gateway 重连到 B。夹具在 Worker 启动前记录 B 的 Hands 连接数，并在 Run 成功后校验净增。同一 Run 完成，工具结果只应用一次。 |
 | `--active-lease` | A 的模型请求尚未返回，数据库仍记录有效租约。终止 A 后，B 以更高的租约 epoch 接管同一 Run 并读回 A 在上一轮提交的回复。 |
 
 例如运行带 Hands 重启的场景。

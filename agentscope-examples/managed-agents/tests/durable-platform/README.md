@@ -56,7 +56,7 @@ Use an unprivileged POSIX account with no `/workspace` mount. The fixture tests 
 | --- | --- |
 | `--gateway-failover` | A waits for an approved tool after its first side effect. The fixture kills A and directs new TCP connections to the already-running B. Reconnecting with A's last SSE cursor returns the next event of the same stream. The Run succeeds with one side effect. |
 | `--gateway-failover --restart-hands` | The old Hands exits before the tool is released. A replacement Hands recovers its result. `DURABLE_TEST_RESTART_HANDS=1` also enables this variant with `--gateway-failover`. |
-| `--haproxy-drain` | HAProxy health checks remove A after it stops. Both Gateway and Hands traffic reach B. The same Run completes and its tool result is applied once. |
+| `--haproxy-drain` | HAProxy health checks remove A after it stops. Gateway reconnects to B. The fixture records the Hands connection count on B before starting the Worker and requires an increase after the Run succeeds. The same Run completes and its tool result is applied once. |
 | `--active-lease` | A stops while its model request is pending and its lease is still valid. B takes over the same Run at a higher lease epoch and reads the reply A committed in a previous turn. |
 
 For example:
