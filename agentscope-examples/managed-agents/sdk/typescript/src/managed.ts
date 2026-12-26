@@ -219,6 +219,9 @@ export function projectSession(
   const responses = Object.values(p.signals ?? {}).filter(
     (s) => s.turnId && s.key && (s.status === "accepted" || s.status === "applied"),
   );
+  const canRespond = view.role == null
+    ? !view.collaborative
+    : view.role === "owner" || view.role === "approver";
   const interactions = Object.values(p.interactions ?? {})
     .filter(
       (i) =>
@@ -234,7 +237,7 @@ export function projectSession(
       name: String(i.call?.name ?? "tool"),
       args: i.call?.arguments ?? {},
       status: "approval",
-      canRespond: true,
+      canRespond,
     }));
   const tools = Object.values(p.tools ?? {}).map((t) => ({
     turnId: String(t.turnId ?? t.runId),

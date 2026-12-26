@@ -164,6 +164,25 @@ test("incomplete legacy signal data leaves a pending confirmation available", as
   assert.deepEqual(await pending(), ["decision"]);
 });
 
+test("session snapshots expose approval actions for the caller's role", async (t) => {
+  const wire = view();
+  t.mock.method(globalThis, "fetch", async () => Response.json(wire));
+  for (const [collaborative, role, expected] of [
+    [true, "viewer", false],
+    [true, "contributor", false],
+    [true, "approver", true],
+    [true, "owner", true],
+    [true, undefined, false],
+    [undefined, undefined, true],
+    [undefined, "viewer", false],
+  ]) {
+    Object.assign(wire, { collaborative, role });
+    const { interactions } = await session.snapshot();
+    assert.deepEqual(interactions.map(i => [i.interactionId, i.canRespond]),
+      [["decision", expected]], `collaborative=${collaborative} role=${role}`);
+  }
+});
+
 async function snapshotNoteIds(t, positions) {
   const wire = view("9007199254740993");
   for (const [id, sequence] of positions) {
