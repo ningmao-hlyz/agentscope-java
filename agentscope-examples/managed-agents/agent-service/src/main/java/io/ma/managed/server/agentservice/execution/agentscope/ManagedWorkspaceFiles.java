@@ -26,6 +26,7 @@ import io.agentscope.durable.DurableException;
 import io.agentscope.durable.DurableJson;
 import io.agentscope.durable.DurableTypes.ThreadKey;
 import io.agentscope.durable.agentscope.DurableWorkspaceStore;
+import io.ma.managed.server.durable.ManagedWorkspaceFileDefinition;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
@@ -43,43 +44,6 @@ public final class ManagedWorkspaceFiles implements AgentTool {
     private static final int MAX_PATH_BYTES = 256;
     private static final int MAX_CONTENT_BYTES = 64 * 1024;
     private static final Pattern VERSION = Pattern.compile("([1-9][0-9]{0,18})[.][0-9a-f]{64}");
-    private static final Map<String, Object> PATH =
-            Map.of(
-                    "type",
-                    "string",
-                    "description",
-                    "NFC relative path, up to 256 UTF-8 bytes. Separate components with /. "
-                            + "No empty, . or .. components, outer whitespace in a component, "
-                            + "backslashes, colons or control characters.");
-    private static final Definition READ =
-            new Definition(
-                    "workspace_read_file",
-                    "Read the current committed text and version. A retried read may see a later"
-                            + " write. Missing files have version 0.",
-                    Map.of("path", PATH),
-                    List.of("path"));
-    private static final Definition WRITE =
-            new Definition(
-                    "workspace_write_file",
-                    "Create or replace a text file if its current version matches"
-                            + " expected_version.",
-                    Map.of(
-                            "path",
-                            PATH,
-                            "content",
-                            Map.of("type", "string", "description", "UTF-8 text, up to 64 KiB."),
-                            "expected_version",
-                            Map.of(
-                                    "anyOf",
-                                    List.of(
-                                            Map.of("type", "string"),
-                                            Map.of("type", "integer", "enum", List.of(0))),
-                                    "default",
-                                    0,
-                                    "description",
-                                    "Echo the opaque version from a read or write. Omit or use"
-                                            + " numeric zero to create.")),
-                    List.of("path", "content"));
 
     private static final class InvalidArgument extends IllegalArgumentException {
         InvalidArgument(String message) {
@@ -87,55 +51,25 @@ public final class ManagedWorkspaceFiles implements AgentTool {
         }
     }
 
-    private record Definition(
-            String name,
-            String description,
-            Map<String, Object> properties,
-            List<String> required) {
-        Map<String, Object> parameters() {
-            return Map.of(
-                    "type",
-                    "object",
-                    "properties",
-                    properties,
-                    "required",
-                    required,
-                    "additionalProperties",
-                    false);
-        }
-    }
-
-    private final Definition definition;
+    private final ManagedWorkspaceFileDefinition definition;
     private final DurableWorkspaceStore workspace;
     private final ThreadKey thread;
 
     private ManagedWorkspaceFiles(
-            Definition definition, DurableWorkspaceStore workspace, ThreadKey thread) {
+            ManagedWorkspaceFileDefinition definition,
+            DurableWorkspaceStore workspace,
+            ThreadKey thread) {
         this.definition = definition;
         this.workspace = Objects.requireNonNull(workspace);
         this.thread = Objects.requireNonNull(thread);
     }
 
     public static List<String> names() {
-        return List.of(READ.name(), WRITE.name());
-    }
-
-    private static Definition definition(String name) {
-        if (READ.name().equals(name)) return READ;
-        if (WRITE.name().equals(name)) return WRITE;
-        throw new IllegalArgumentException("Unknown managed workspace tool: " + name);
+        return ManagedWorkspaceFileDefinition.names();
     }
 
     public static JsonNode schema(String name) {
-        var tool = definition(name);
-        return DurableJson.value(
-                Map.of(
-                        "name",
-                        tool.name(),
-                        "description",
-                        tool.description(),
-                        "parameters",
-                        tool.parameters()));
+        return ManagedWorkspaceFileDefinition.named(name).schema();
     }
 
     static void checkFrozenSchema(String name, JsonNode frozen) {
@@ -147,7 +81,9 @@ public final class ManagedWorkspaceFiles implements AgentTool {
 
     public static void register(
             Toolkit toolkit, String name, DurableWorkspaceStore workspace, ThreadKey thread) {
-        toolkit.registerAgentTool(new ManagedWorkspaceFiles(definition(name), workspace, thread));
+        toolkit.registerAgentTool(
+                new ManagedWorkspaceFiles(
+                        ManagedWorkspaceFileDefinition.named(name), workspace, thread));
     }
 
     @Override
@@ -167,7 +103,7 @@ public final class ManagedWorkspaceFiles implements AgentTool {
 
     @Override
     public boolean isReadOnly() {
-        return definition == READ;
+        return definition == ManagedWorkspaceFileDefinition.READ;
     }
 
     @Override
