@@ -27,3 +27,9 @@ describe("FileTextDraft", () => {
     expect(draft.edit("", 0).edit(draft.value, draft.value.length).serialize()).toBe(original);
   });
 });
+
+it.each(['\r', '\r\n'])('retains a uniform separator %j after temporarily joining all lines', ending => {
+  const opened = FileTextDraft.from('one' + ending + 'two');
+  const joined = opened.edit('onetwo', 3);
+  expect(joined.edit('onetw\no', 6).serialize()).toBe('onetw' + ending + 'o');
+});

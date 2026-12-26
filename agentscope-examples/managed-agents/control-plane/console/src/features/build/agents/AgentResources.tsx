@@ -1,8 +1,8 @@
 // Copyright 2024-2026 the original author or authors.
 // Licensed under the Apache License, Version 2.0.
-import { useRef, useState, type RefObject, type TextareaHTMLAttributes } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type RefCallback, type TextareaHTMLAttributes } from "react";
 import { Plus } from "lucide-react";
-import type { ManagedAgentClient, ManagedDefinition, ManagedMemoryStore, ManagedWorkspace } from "@agentscope-ai/managed-agents-sdk";
+import { Fault, type ManagedAgentClient, type ManagedDefinition, type ManagedMemoryStore, type ManagedWorkspace } from "@agentscope-ai/managed-agents-sdk";
 import { patchBuiltinConfigs } from "@/api/tools";
 import { fetchBuiltinToolCatalog, getWorkspaceTools, putWorkspaceTools } from "@/api/workspaces";
 import { BuiltinToolForm } from "@/components/ToolsCatalogPanel";
@@ -163,24 +163,31 @@ function RawMarkdown({
   defaultValue = "",
   ...props
 }: TextareaHTMLAttributes<HTMLTextAreaElement> & { defaultValue?: string }) {
-  const [draft, setDraft] = useState(() => FileTextDraft.from(defaultValue));
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const draft = useRef<FileTextDraft>();
+  useLayoutEffect(() => {
+    const form = textarea.current!.form!;
+    draft.current = FileTextDraft.from(defaultValue);
+    // FormData is constructed for both submission and conflict recovery.
+    const addMarkdown = (event: FormDataEvent) => event.formData.set("markdown", draft.current!.serialize());
+    form.addEventListener("formdata", addMarkdown);
+    return () => form.removeEventListener("formdata", addMarkdown);
+  }, [defaultValue]);
   return (
-    <>
-      <textarea
-        {...props}
-        defaultValue={defaultValue}
-        onChange={e => {
-          const { value, selectionEnd } = e.currentTarget;
-          setDraft(previous => previous.edit(value, selectionEnd));
-        }}
-      />
-      <input type="hidden" name="markdown" value={draft.serialize()} />
-    </>
+    <textarea
+      {...props}
+      ref={textarea}
+      defaultValue={defaultValue}
+      onChange={e => {
+        const { value, selectionEnd } = e.currentTarget;
+        draft.current = draft.current!.edit(value, selectionEnd);
+      }}
+    />
   );
 }
 
 type RawEditorProps = {
-  rawForm: RefObject<HTMLFormElement>;
+  rawForm: RefCallback<HTMLFormElement>;
   initialChild?: string;
 };
 
@@ -226,7 +233,6 @@ function SubagentEditor({ w, act, rawForm, initialChild = "" }: { w: ManagedWork
               />
               <RawMarkdown
                 aria-label="子 Agent 定义"
-                name="definition"
                 defaultValue={
                   draft?.markdown ?? "---\ndescription: 检查任务结果并请求确认\ntools: [request_review]\n---\n核对任务结果，必要时调用 request_review 请用户确认。"
                 }
@@ -309,7 +315,6 @@ function DraftEditor({
                     ? s?.markdown
                     : (await w.read(path)).content
                   : "",
-                resources: s?.resources,
               };
             }}
           >
@@ -324,7 +329,7 @@ function DraftEditor({
                     if (!path && paths.includes(key))
                       throw Error("已有同名内容，请选择后再编辑");
                     if (skill)
-                      await w.putSkill(key, str(f, "markdown"), doc.resources);
+                      await w.putSkill(key, str(f, "markdown"));
                     else if (childName)
                       await w.putSubagent(
                         childName,
@@ -349,8 +354,7 @@ function DraftEditor({
                   {skill ? "SKILL.md" : "文件内容"}
                   <RawMarkdown
                     rows={6}
-                    required
-                    name="text"
+                    required={skill}
                     defaultValue={doc.text}
                     placeholder={
                       skill
@@ -512,25 +516,49 @@ export function AgentResources({
 }) {
   const [workspace, select] = useState(""),
     [memory, choose] = useState("");
-  const rawForm = useRef<HTMLFormElement>(null);
+  const openedForm = useRef<HTMLFormElement | null>(null);
+  const conflict = useRef<{ form: HTMLFormElement; name: string }>();
   const nextBackupId = useRef(0);
   const [backups, setBackups] = useState<{ id: number; workspace: string; name: string; markdown: string }[]>([]);
-  function keepConflict(tab: string) {
-    const form = rawForm.current;
-    if (!form) return;
-    const data = new FormData(form);
-    const name = tab === "子 Agent" ? str(data, "name") : childFileName(str(data, "key").trim());
-    if (!name) return;
-    const backup = { id: nextBackupId.current++, workspace: form.dataset.workspace!, name, markdown: str(data, "markdown") };
-    setBackups(previous => [
-      backup,
-      ...previous.filter(b => b.workspace !== backup.workspace || b.name !== name || b.markdown !== backup.markdown),
-    ]);
+  const rawForm = useCallback((next: HTMLFormElement | null) => {
+    const failed = conflict.current;
+    if (!next && failed && failed.form === openedForm.current) {
+      const backup = {
+        id: nextBackupId.current++, workspace: failed.form.dataset.workspace!,
+        name: failed.name, markdown: str(new FormData(failed.form), "markdown"),
+      };
+      setBackups(previous => [
+        backup,
+        ...previous.filter(b => b.workspace !== backup.workspace || b.name !== backup.name || b.markdown !== backup.markdown),
+      ]);
+      conflict.current = undefined;
+    }
+    openedForm.current = next;
+  }, []);
+  // Keep the last edits when this particular conflicted form closes or refreshes.
+  function childAction(act: Action): Action {
+    return (task, note) => {
+      const form = openedForm.current;
+      act(async () => {
+        try {
+          await task();
+          conflict.current = undefined;
+        } catch (e) {
+          if (form && form === openedForm.current && e instanceof Fault && e.status === 409) {
+            const fields = form.elements;
+            const nameInput = fields.namedItem("name") as HTMLInputElement | null;
+            const keyInput = fields.namedItem("key") as HTMLInputElement | null;
+            const name = nameInput?.value || childFileName(keyInput?.value.trim() ?? "");
+            if (name) conflict.current = { form, name };
+          }
+          throw e;
+        }
+      }, note);
+    };
   }
   return (
     <Window
       title="工作区与记忆"
-      onConflictRefresh={keepConflict}
       tabs={["工作区", "子 Agent", "Skill", "MCP", "记忆"]}
       close={close}
     >
@@ -697,7 +725,7 @@ export function AgentResources({
                       {w && (
                         <div key={w.id} className="stack">
                           {tab === "子 Agent" ? (
-                            <SubagentEditor w={w} act={act} {...rawEditor} />
+                            <SubagentEditor w={w} act={childAction(act)} {...rawEditor} />
                           ) : tab === "MCP" ? (
                             <McpEditor w={w} act={act} />
                           ) : (
@@ -705,7 +733,7 @@ export function AgentResources({
                               {...rawEditor}
                               w={w}
                               skill={tab === "Skill"}
-                              act={act}
+                              act={tab === "Skill" ? act : childAction(act)}
                             />
                           )}
                           {(tab === "子 Agent" || tab === "工作区") && drafts.map(backup => (

@@ -280,8 +280,9 @@ export async function installMcpServer(
   agentId: string,
   name: string,
   server: McpServerConfig,
+  snapshot?: AgentDefinition,
 ): Promise<AgentDefinition> {
-  const agent = await getAgent(agentId);
+  const agent = snapshot ?? await getAgent(agentId);
   const mcpServers: McpServerSpec[] = [
     ...(agent.mcpServers ?? []).filter(s => s.name !== name),
     {
@@ -379,16 +380,4 @@ export function configuredActive(agent: AgentDefinition, builtins: BuiltinToolIn
   }
 
   return { tools, warnings: issue ? [issue] : undefined };
-}
-
-/** MCP server names currently installed on the agent. */
-export async function listInstalledMcpNames(agentId: string): Promise<{
-  agent: AgentDefinition;
-  names: Set<string>;
-}> {
-  const agent = await getAgent(agentId);
-  return {
-    agent,
-    names: new Set((agent.mcpServers ?? []).map(s => s.name)),
-  };
 }

@@ -28,7 +28,6 @@ import {
   fetchBuiltinCatalog,
   fetchMcpCatalog,
   installMcpServer,
-  listInstalledMcpNames,
   saveBuiltinChanges,
 } from '../api/tools';
 
@@ -280,7 +279,7 @@ export function BuiltinToolForm({ catalog, tools, onSave, workspaceDraft = false
 
 function McpTab({ agentId, onSaved }: { agentId: string; onSaved: () => void }) {
   const [catalog, setCatalog] = useState<McpCatalogEntry[]>([]);
-  const [installed, setInstalled] = useState<Set<string>>(new Set());
+  const [snapshot, setSnapshot] = useState<AgentDefinition>();
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [adding, setAdding] = useState<McpCatalogEntry | null>(null);
@@ -288,11 +287,11 @@ function McpTab({ agentId, onSaved }: { agentId: string; onSaved: () => void }) 
   useEffect(() => {
     let cancelled = false;
     setLoading(true); setErr(null);
-    Promise.all([fetchMcpCatalog(agentId), listInstalledMcpNames(agentId)])
-      .then(([cat, inst]) => {
+    Promise.all([fetchMcpCatalog(agentId), getAgent(agentId)])
+      .then(([cat, agent]) => {
         if (cancelled) return;
         setCatalog(cat);
-        setInstalled(inst.names);
+        setSnapshot(agent);
       })
       .catch(e => { if (!cancelled) setErr(e instanceof Error ? e.message : 'Failed'); })
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -300,12 +299,13 @@ function McpTab({ agentId, onSaved }: { agentId: string; onSaved: () => void }) 
   }, [agentId]);
 
   async function install(name: string, server: McpServerConfig) {
-    await installMcpServer(agentId, name, server);
-    setInstalled(prev => new Set([...prev, name]));
+    if (!snapshot) throw new Error('Reload the Agent definition before adding a server.');
+    setSnapshot(await installMcpServer(agentId, name, server, snapshot));
     setAdding(null);
     onSaved();
   }
 
+  const installed = new Set(snapshot?.mcpServers?.map(s => s.name));
   return (
     <>
       <div style={S.body}>

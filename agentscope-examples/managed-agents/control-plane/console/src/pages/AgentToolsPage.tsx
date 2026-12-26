@@ -60,7 +60,7 @@ export default function AgentToolsPage() {
         Use its Runtime Profile for sandbox and approval settings. MCP connections can be configured below.
       </div>}
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
-        {agent && <McpConnectionsEditor servers={agent.mcpServers ?? []} tools={agent.tools ?? []} readOnly={!mcpEditable} canConnect={canEdit} onOAuthConnected={async vaultId => {
+        {agent && <McpConnectionsEditor key={agentId} version={agent.version} servers={agent.mcpServers ?? []} tools={agent.tools ?? []} readOnly={!mcpEditable} canConnect={canEdit} onOAuthConnected={async vaultId => {
           const latest = await getAgent(agentId);
           if (!(latest.defaultVaultIds ?? []).includes(vaultId)) {
             await updateAgent(agentId, { name: latest.name, version: latest.version, defaultVaultIds: [...(latest.defaultVaultIds ?? []), vaultId] });
@@ -71,6 +71,7 @@ export default function AgentToolsPage() {
           bumpRefresh();
         }} />}
         <ToolsActivePanel
+          key={agentId}
           agentId={agentId}
           refreshKey={refreshKey}
           onChange={bumpRefresh}
@@ -86,7 +87,7 @@ export default function AgentToolsPage() {
             <DialogDescription>Choose built-in tools and add MCP connections for this Agent.</DialogDescription>
           </DialogHeader>
           <div className="relative min-h-0 flex-1 overflow-hidden">
-            <ToolsCatalogPanel agentId={agentId} onSaved={bumpRefresh} allowMcp={mcpEditable} />
+            <ToolsCatalogPanel key={agentId} agentId={agentId} onSaved={bumpRefresh} allowMcp={mcpEditable} />
           </div>
         </DialogContent>
       </Dialog>

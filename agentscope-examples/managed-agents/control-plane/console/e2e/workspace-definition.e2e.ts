@@ -71,7 +71,7 @@ async function fixture(page: Page, kind = 'hosted-runtime', edit = true, linked 
   return { saves, errors, fileWrites };
 }
 
-test('Hosted Agent pins published files and explicitly updates revision and skill selection', async ({ page }) => {
+test('Hosted Agent pins published files and explicitly updates revision and skill selection', async ({ page }, testInfo) => {
   const state = await fixture(page);
   await page.goto('/agent-center/agents/worker/definition/workspace?tenant=default&namespace=personal');
   await expect(page.getByRole('heading', { name: 'Workspace definition', exact: true })).toBeVisible();
@@ -86,7 +86,7 @@ test('Hosted Agent pins published files and explicitly updates revision and skil
   expect(state.saves[0].workspaceBinding).toMatchObject({ version: 2, overrides: ['skills'], instructions: 'Be concise' });
   expect(state.saves[0].skills).toEqual([]);
   await expect(page.getByText('Published two', { exact: true })).toBeVisible();
-  await page.screenshot({ path: '/tmp/managed-agents-workspace-definition.png', fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('managed-agents-workspace-definition.png'), fullPage: true });
   expect(state.errors).toEqual([]);
 });
 
@@ -630,4 +630,240 @@ test('private draft WorkspaceEditor preserves mixed line endings in subagents/re
   await expect.poll(() => writes).toEqual([{ content: editedFile }]);
   expect(saves).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test('private file read failure cannot offer the previous file for saving', async ({ page }) => {
+  const state = await fixture(page, 'managed', true, false);
+  await page.route('**/workspace/files?recursive=true', route => route.fulfill({ json:
+    ['one.md', 'two.md'].map(name => ({ name, path: name, type: 'file' })) }));
+  let fail = true;
+  await page.route('**/workspace/file?path=two.md', route => route.fulfill(fail ? { status: 500 } : { body: 'file two' }));
+  await page.goto('/agent-center/agents/worker/definition/workspace?tenant=default&namespace=personal');
+  await page.getByRole('button', { name: 'Private definition draft' }).click();
+  await page.getByTitle('one.md').click();
+  await expect(page.getByLabel('Definition file content')).toHaveValue('Private draft');
+  await page.getByTitle('two.md').click();
+  await expect(page.getByText('Failed to read file', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeDisabled();
+  await expect(page.getByLabel('Definition file content')).toHaveCount(0);
+  expect(state.fileWrites).toEqual([]);
+  fail = false;
+  await page.getByRole('button', { name: 'Reload file' }).click();
+  await expect(page.getByLabel('Definition file content')).toHaveValue('file two');
+});
+
+async function workspacePageFixture(page: Page) {
+  await fixture(page);
+  await page.route('**/resources/workspace/pack/access*', route => route.fulfill({ json: { decisions: [{ action: 'edit', allowed: true }] } }));
+  await page.route('**/api/workspaces/pack', route => route.fulfill({ json: { id: 'pack', name: 'Review pack', version: 1 } }));
+  await page.route('**/api/workspaces/pack/skills', route => route.fulfill({ json: ['first','second'].map(name => ({ name, dirName: name })) }));
+  await page.route('**/api/marketplaces', route => route.fulfill({ json: [] }));
+  await page.route('**/api/toolsets/*', route => route.fulfill({ json: [] }));
+}
+
+test('workspace skill save uses the selected file when an earlier read finishes last', async ({ page }) => {
+  await workspacePageFixture(page);
+  const first = Promise.withResolvers<void>();
+  const writes: unknown[] = [];
+  await page.route('**/api/workspaces/pack/skills/first', async route => {
+    await first.promise;
+    await route.fulfill({ json: { markdown: 'first text' } });
+  });
+  await page.route('**/api/workspaces/pack/skills/second', route => {
+    if (route.request().method() === 'PUT') writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { markdown: 'second text\r\n' } });
+  });
+  await page.goto('/agent-center/workspaces/pack?tab=skills&tenant=default&namespace=personal');
+  const started = page.waitForRequest('**/skills/first');
+  await page.getByRole('button', { name: /first Custom/ }).click();
+  await started;
+  await page.getByRole('button', { name: /second Custom/ }).click();
+  const editor = page.locator('textarea');
+  await expect(editor).toHaveValue('second text\n');
+  await editor.fill('edited second\n');
+  const late = page.waitForResponse('**/skills/first');
+  first.resolve();
+  await (await late).finished();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => writes).toEqual([{ markdown: 'edited second\r\n' }]);
+});
+
+test('workspace instructions wait for a successful read and distinguish missing files', async ({ page }) => {
+  await workspacePageFixture(page);
+  let fail = true;
+  const writes: unknown[] = [];
+  await page.route('**/api/workspaces/pack/file?path=AGENTS.md', route =>
+    route.fulfill({ status: fail ? 500 : 404, json: { error: fail ? 'Read failed' : 'file not found' } }));
+  await page.route('**/api/workspaces/pack/file', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
+  await page.goto('/agent-center/workspaces/pack?tab=agentsmd&tenant=default&namespace=personal');
+  const save = page.getByRole('button', { name: 'Save AGENTS.md' });
+  await expect(page.getByRole('heading', { name: 'Review pack', exact: true })).toBeVisible();
+  await expect(page.getByText(/Read failed/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  fail = false;
+  await page.getByRole('button', { name: 'Reload AGENTS.md' }).click();
+  await expect(save).toBeEnabled();
+  await page.locator('textarea').fill('new instructions');
+  await save.click();
+  await expect.poll(() => writes).toEqual([{ path: 'AGENTS.md', content: 'new instructions' }]);
+});
+
+test('editing Skill markdown leaves concurrently edited companion files alone', async ({ page }) => {
+  await fixture(page, 'managed');
+  await page.route('**/api/workspaces/pack/skills', route => route.fulfill({ json: [{ dirName: 'review' }] }));
+  let guide = 'original guide';
+  const writes: unknown[] = [];
+  await page.route('**/api/workspaces/pack/skills/review', route => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      writes.push(body.markdown);
+      if (body.resources?.['guide.md'] !== undefined) guide = body.resources['guide.md'];
+    }
+    return route.fulfill({ json: { markdown: 'original', resources: { 'guide.md': guide } } });
+  });
+  const dialog = await openResourceEditor(page);
+  await dialog.getByRole('button', { name: 'Skill', exact: true }).click();
+  await dialog.getByLabel('Skill', { exact: true }).selectOption('review');
+  await expect(dialog.getByLabel('SKILL.md')).toHaveValue('original');
+  guide = 'other editor updated guide';
+  await dialog.getByLabel('SKILL.md').fill('updated instructions');
+  await dialog.getByRole('button', { name: '保存草稿' }).click();
+  await expect.poll(() => writes).toEqual(['updated instructions']);
+  expect(guide).toBe('other editor updated guide');
+});
+
+test('a file draft can be saved after clearing its last character', async ({ page }) => {
+  await fixture(page, 'managed');
+  const writes: unknown[] = [];
+  await page.route('**/api/workspaces/pack/file?path=notes.md', route => route.fulfill({ json: { path: 'notes.md', content: 'x' } }));
+  await page.route('**/api/workspaces/pack/file', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
+  const dialog = await openResourceEditor(page, ['notes.md']);
+  await dialog.getByLabel('工作区文件').selectOption('notes.md');
+  const editor = dialog.getByLabel('文件内容');
+  await expect(editor).toHaveValue('x');
+  await editor.fill('');
+  await dialog.getByRole('button', { name: '保存草稿' }).click();
+  await expect.poll(() => writes).toEqual([{ path: 'notes.md', content: '' }]);
+});
+
+test('switching child after a conflict keeps the failed draft under its original name', async ({ page }) => {
+  const { child, editor, dialog, save } = await rawChildFixture(page, '子 Agent', 'initial\n');
+  await editor.fill('my draft\n');
+  Object.assign(child, { revision: 'v2', markdown: 'remote\n' });
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('Child changed');
+  await editor.fill('my revised draft\n');
+  await dialog.getByRole('combobox', { name: '子 Agent', exact: true }).selectOption('');
+  await dialog.getByLabel('子 Agent 名称').fill('unrelated');
+  await dialog.getByRole('button', { name: '刷新设置' }).click();
+  await expect(dialog.getByRole('textbox', { name: '冲突前的草稿 · ' + rawChildPath })).toHaveValue('my revised draft\n');
+  await expect(dialog.getByRole('textbox', { name: /冲突前的草稿.*unrelated/ })).toHaveCount(0);
+});
+
+test('cancelling the subagent picker during loading leaves the new form open', async ({ page }) => {
+  await fixture(page, 'managed', true, false);
+  await page.route('**/api/agents/worker/workspace/subagents', route => route.fulfill({ json: [] }));
+  const agents = Promise.withResolvers<void>();
+  let requestedNamespace: string | null = null;
+  await page.route('**/api/v1/agents?*', async route => {
+    requestedNamespace = new URL(route.request().url()).searchParams.get('namespace');
+    await agents.promise;
+    await route.fulfill({ json: { items: [] } });
+  });
+  await page.goto('/agent-center/agents/worker/definition/subagents?tenant=default&namespace=personal');
+  await page.getByRole('button', { name: '+ From agent' }).click();
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+  await expect.poll(() => requestedNamespace).toBe('personal');
+  await expect(cancel).toBeVisible();
+  await cancel.click();
+  await page.getByRole('button', { name: '+ New' }).click();
+  const done = page.waitForResponse('**/api/v1/agents?*');
+  agents.resolve();
+  await (await done).finished();
+  await page.getByPlaceholder('e.g. code-reviewer').fill('new-child');
+  await expect(page.getByPlaceholder('e.g. code-reviewer')).toHaveValue('new-child');
+});
+
+test('marketplace source changes discard results from the previous source', async ({ page }) => {
+  await workspacePageFixture(page);
+  await page.route('**/api/marketplaces', route => route.fulfill({ json: ['a','b'].map(id => ({ id, name: id, type: 'git' })) }));
+  const a = Promise.withResolvers<void>();
+  await page.route('**/api/marketplaces/a/skills', async route => {
+    await a.promise;
+    await route.fulfill({ json: [{ name: 'only on A', dirName: 'item-a' }] });
+  });
+  await page.route('**/api/marketplaces/b/skills', route => route.fulfill({ json: [{ name: 'only on B', dirName: 'item-b' }] }));
+  await page.goto('/agent-center/workspaces/pack?tab=marketplace&tenant=default&namespace=personal');
+  const source = page.getByLabel('Marketplace source');
+  const started = page.waitForRequest('**/api/marketplaces/a/skills');
+  await source.selectOption('a');
+  await started;
+  await source.selectOption('b');
+  await expect(page.getByText('only on B')).toBeVisible();
+  const done = page.waitForResponse('**/api/marketplaces/a/skills');
+  a.resolve();
+  await (await done).finished();
+  await page.getByRole('button', { name: 'Manage sources' }).click();
+  await page.getByRole('button', { name: 'Install from marketplace' }).click();
+  await expect(page.getByText('only on B')).toBeVisible();
+  await expect(page.getByText('only on A')).toHaveCount(0);
+});
+
+test('reopening a structured subagent waits for its refreshed revision', async ({ page }) => {
+  await workspacePageFixture(page);
+  const child = { name: 'review', description: 'first version', workspaceMode: 'shared', revision: 'original', hasInlineBody: false };
+  const reload = Promise.withResolvers<void>();
+  let wait = false;
+  await page.route('**/api/workspaces/pack/subagents', async route => {
+    if (wait) await reload.promise;
+    await route.fulfill({ json: [child] });
+  });
+  await page.goto('/agent-center/workspaces/pack?tab=subagents&tenant=default&namespace=personal');
+  const name = page.getByText('review', { exact: true });
+  await name.click();
+  const description = page.getByPlaceholder('What this subagent does', { exact: false });
+  await expect(description).toHaveValue('first version');
+  Object.assign(child, { description: 'refreshed version', revision: 'latest' });
+  wait = true;
+  const started = page.waitForRequest('**/api/workspaces/pack/subagents');
+  await page.getByRole('button', { name: '← Back' }).click();
+  await started;
+  await expect(name).toHaveCount(0);
+  reload.resolve();
+  await name.click();
+  await expect(description).toHaveValue('refreshed version');
+});
+
+test('a late private save failure stays with the file that was being saved', async ({ page }) => {
+  await fixture(page, 'managed', true, false);
+  const response = Promise.withResolvers<void>();
+  await page.route('**/workspace/files?recursive=true', route => route.fulfill({ json:
+    ['first.md', 'second.md'].map(name => ({ name, path: name, type: 'file' })) }));
+  await page.route('**/workspace/file?path=first.md', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ body: 'one' });
+    await response.promise;
+    await route.fulfill({ status: 500 });
+  });
+  await page.goto('/agent-center/agents/worker/definition/workspace?tenant=default&namespace=personal');
+  await page.getByRole('button', { name: 'Private definition draft' }).click();
+  await page.getByTitle('first.md').click();
+  const text = page.getByLabel('Definition file content');
+  await expect(text).toHaveValue('one');
+  const saving = page.waitForRequest(request => request.method() === 'PUT' && request.url().endsWith('path=first.md'));
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await saving;
+  await page.getByTitle('second.md').click();
+  await expect(text).toHaveValue('Private draft');
+  await expect(text).toBeEditable();
+  const done = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('path=first.md'));
+  response.resolve();
+  expect((await done).status()).toBe(500);
+  await text.fill('second draft');
+  await expect(page.getByText(/Failed to write file/)).toHaveCount(0);
 });

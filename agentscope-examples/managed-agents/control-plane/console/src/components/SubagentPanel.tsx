@@ -24,6 +24,7 @@ import {
   deleteSubagent,
 } from '../api/subagents';
 import { AgentDefinition, listAgents } from '../api/agents';
+import { useControlPlaneScope } from '../app/ScopeContext';
 import {
   listWorkspaceResourceSubagents,
   upsertWorkspaceResourceSubagent,
@@ -172,6 +173,7 @@ export default function SubagentPanel(props: Props) {
 }
 
 function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: Props) {
+  const { tenant, namespace } = useControlPlaneScope();
   const [view, setView] = useState<View>('list');
   const [items, setItems] = useState<SubagentInfo[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -190,6 +192,7 @@ function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: P
 
   const reload = useCallback(async () => {
     setLoading(true);
+    setItems([]);
     setErr(null);
     try {
       const list = workspaceId !== undefined ? await listWorkspaceResourceSubagents(workspaceId) : await listSubagents(agentId);
@@ -292,17 +295,26 @@ function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: P
     }
   }
 
-  async function openPicker() {
+  useEffect(() => {
+    if (view !== 'picker') return;
+    let active = true;
+    listAgents(tenant, namespace).then(all => {
+      if (active) setAgents(all.filter(a => a.id !== agentId));
+    }).catch(e => {
+      if (active) {
+        setErr(e instanceof Error ? e.message : 'Failed to list agents');
+        setView('list');
+      }
+    }).finally(() => {
+      if (active) setPickerLoading(false);
+    });
+    return () => { active = false; };
+  }, [agentId, tenant, namespace, view]);
+
+  function openPicker() {
+    setAgents([]);
     setPickerLoading(true);
     setSearch('');
-    try {
-      const all = await listAgents();
-      setAgents(all.filter(a => a.id !== agentId));
-    } catch {
-      setAgents([]);
-    } finally {
-      setPickerLoading(false);
-    }
     setView('picker');
   }
 

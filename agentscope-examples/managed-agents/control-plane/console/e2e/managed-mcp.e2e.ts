@@ -133,6 +133,45 @@ test('failed tool load and stale MCP edits require an explicit reload', async ({
   expect(state.definition.mcpServers).toEqual([server]);
 });
 
+test('editing an MCP endpoint keeps the original toolset position and extension fields', async ({ page }) => {
+  const state = await workspaceFixture(page);
+  const server = { name: 'docs', url: 'https://old.example/mcp', transport: 'http' };
+  const other = { name: 'other', url: 'https://other.example/mcp', transport: 'http' };
+  const entry = { name: 'search', permissionPolicy: { type: 'always_ask', note: 'per-tool' } };
+  const group = { type: 'mcp_toolset', mcpServerName: 'docs', label: 'keep',
+    defaultConfig: { enabled: true, extension: 7, permissionPolicy: { type: 'always_ask', note: 'default' } },
+    configs: [entry] };
+  const builtin = { type: 'agent_toolset' };
+  state.concurrentSave({ tools: [group, builtin], mcpServers: [server, other] });
+  await page.goto('/managed/workspaces/review?tab=tools');
+  await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+  await page.getByLabel('Endpoint URL').fill('https://new.example/mcp');
+  await page.getByRole('combobox', { name: 'Tool 1 permission' }).selectOption('always_allow');
+  await page.getByRole('button', { name: 'Save connection', exact: true }).click();
+  await expect.poll(() => state.attempts).toEqual([2]);
+  expect(state.definition.mcpServers).toEqual([expect.objectContaining({ ...server, url: 'https://new.example/mcp' }), other]);
+  expect(state.definition.tools).toEqual([{ ...group, configs: [
+    { ...entry, permissionPolicy: { ...entry.permissionPolicy, type: 'always_allow' } },
+  ] }, builtin]);
+});
+
+test('an open MCP editor cannot recreate a toolset after its server is removed', async ({ page }) => {
+  const state = await workspaceFixture(page);
+  const server = { name: 'docs', url: 'https://docs.example/mcp', transport: 'http' };
+  state.concurrentSave({ tools: [{ type: 'mcp_toolset', mcpServerName: 'docs' }], mcpServers: [server] });
+  await page.goto('/managed/workspaces/review?tab=tools');
+  const editor = page.getByRole('region', { name: 'Configured MCP connections' });
+  await editor.getByRole('button', { name: 'Edit', exact: true }).click();
+  await editor.getByLabel('Endpoint URL').fill('https://changed.example/mcp');
+  await editor.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(editor.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(0);
+  await editor.getByRole('button', { name: 'Save connection' }).click();
+  await expect(editor.getByRole('alert')).toContainText('changed');
+  await expect(editor.getByLabel('Endpoint URL')).toHaveValue('https://changed.example/mcp');
+  expect(state.attempts).toEqual([2]);
+  expect(state.definition).toEqual({ tools: [], mcpServers: [] });
+});
+
 test('workspace edit decision gates draft controls', async ({ page }) => {
   const state = await workspaceFixture(page, false);
   await page.goto('/managed/workspaces/review?tab=tools');
@@ -251,4 +290,19 @@ test('existing workspace with null declarations can be edited after both fields 
   expect(saved).toEqual({
     expectedVersion: 7, tools: [{ type: 'agent_toolset', configs: [{ name: 'workspace_read_file', enabled: true }] }], mcpServers: [],
   });
+});
+
+test('workspace toggles reflect every configured builtin group and keep its named settings', async ({ page }) => {
+  const state = await workspaceFixture(page);
+  const first = { type: 'agent_toolset', defaultConfig: { enabled: false } };
+  const read = { name: 'workspace_read_file', enabled: true, permissionPolicy: { type: 'always_ask' } };
+  const second = { type: 'agent_toolset', mcpServerName: 'extra', configs: [read] };
+  state.concurrentSave({ tools: [first, second], mcpServers: [] });
+  await page.goto('/managed/workspaces/review?tab=tools');
+  const toggle = page.getByRole('checkbox', { name: /workspace_read_file/ });
+  await expect(toggle).toBeChecked();
+  await toggle.uncheck();
+  await expect.poll(() => state.definition.tools).toEqual([first, { ...second, configs: [{ ...read, enabled: false }] }]);
+  await expect(toggle).not.toBeChecked();
+  expect(state.attempts).toEqual([2]);
 });

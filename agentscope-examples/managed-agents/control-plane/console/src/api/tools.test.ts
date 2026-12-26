@@ -18,7 +18,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { getAgent, updateAgent, type AgentDefinition, type AgentDefinitionPayload } from './agents';
 import {
   builtinConfigChanges, computeEnabledBuiltins, computeToolPolicies, disableConfiguredTool, fetchConfiguredActive,
-  patchBuiltinConfigs, saveBuiltinToolConfig,
+  installMcpServer, patchBuiltinConfigs, saveBuiltinToolConfig,
 } from './tools';
 
 const read = 'workspace_read_file';
@@ -145,6 +145,16 @@ it('reports a conflict using the displayed definition version and preserves the 
     .rejects.toMatchObject({ status: 409 });
   expect(patches.map(p => p.version)).toEqual([3, 3]);
   expect(await getAgent('a')).toEqual(newer);
+});
+
+it('preserves a concurrently installed MCP server when the open catalog was stale', async () => {
+  serveDefinition({ name: 'Agent', version: 3, mcpServers: [], tools: [] });
+  const opened = await getAgent('a');
+  const patches = serveDefinition({ ...legacy, version: 4 });
+  await expect(installMcpServer('a', 'docs', { transport: 'http', url: 'https://docs.example' }, opened))
+    .rejects.toThrow(/conflict/i);
+  expect(patches.map(p => p.version)).toEqual([3]);
+  expect((await getAgent('a')).mcpServers).toEqual(legacy.mcpServers);
 });
 
 it('keeps duplicate historical groups intact and requests repair before writing', async () => {

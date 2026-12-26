@@ -15,10 +15,11 @@
  */
 
 import WorkspacePublications from '../components/WorkspacePublications';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ApiError } from '@/lib/apiClient';
+import { FileTextDraft } from '@/lib/fileTextDraft';
+import { api, ApiError } from '@/lib/apiClient';
 import { getResourceAccess } from '../api/resourceAccess';
 import SubagentPanel from '../components/SubagentPanel';
 import { useControlPlaneScope } from '../app/ScopeContext';
@@ -41,13 +42,12 @@ import {
   listWorkspaceResourceSkills,
   putWorkspaceResourceSkill,
   putWorkspaceTools,
-  readWorkspaceFile,
   writeWorkspaceFile,
   WorkspaceSummary,
   WorkspaceTools,
   BuiltinToolCatalogEntry,
 } from '../api/workspaces';
-import { builtinSetting, patchBuiltinConfigs } from '../api/tools';
+import { builtinConfigChanges, builtinSetting, patchBuiltinConfigs } from '../api/tools';
 import McpConnectionsEditor from '../components/McpConnectionsEditor';
 import { AgentToolset, McpServerSpec } from '../api/agents';
 import type { WorkspaceSkillInfo } from '../api/skills';
@@ -92,7 +92,9 @@ function WorkspaceDetail({ id }: { id: string }) {
   const tools = draft?.tools ?? [];
   const mcpServers = draft?.mcpServers ?? [];
   const [catalogDraft, setCatalogDraft] = useState<McpServerSpec>();
-  const [agentsMd, setAgentsMd] = useState('');
+  const [agentsMd, setAgentsMd] = useState<FileTextDraft>();
+  const [agentsProblem, setAgentsProblem] = useState('');
+  const [agentsLoad, setAgentsLoad] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [catalog, setCatalog] = useState<BuiltinToolCatalogEntry[]>([]);
@@ -104,9 +106,11 @@ function WorkspaceDetail({ id }: { id: string }) {
   const [mktName, setMktName] = useState('');
   const [nacosAddr, setNacosAddr] = useState('');
   const [nacosSkills, setNacosSkills] = useState('');
-  const [skills, setSkills] = useState<WorkspaceSkillInfo[]>([]);
+  const [skillList, setSkills] = useState<WorkspaceSkillInfo[]>();
+  const skills = skillList ?? [];
   const [selectedSkill, setSelectedSkill] = useState<string | null>(null);
-  const [skillMd, setSkillMd] = useState('');
+  const [skillMd, setSkillMd] = useState<FileTextDraft>();
+  const skillRequest = useRef(0);
   const [newSkillName, setNewSkillName] = useState('');
   async function reloadMeta() {
     const w = await getWorkspace(id);
@@ -137,14 +141,23 @@ function WorkspaceDetail({ id }: { id: string }) {
   useEffect(() => {
     if (!id) return;
     reloadMeta().catch(e => setErr(e.message));
-    readWorkspaceFile(id, 'AGENTS.md')
-      .then(f => setAgentsMd(f.content))
-      .catch(() => setAgentsMd(''));
     fetchBuiltinToolCatalog().then(setCatalog).catch(() => undefined);
     fetchMcpCatalog().then(setMcpCatalog).catch(() => undefined);
     listMarketplaces().then(setMarkets).catch(() => undefined);
-    reloadSkills().catch(() => undefined);
+    reloadSkills().catch(e => setErr(e.message));
   }, [id]);
+
+  useEffect(() => {
+    let active = true;
+    api.get<{ content: string }>(`/api/workspaces/${encodeURIComponent(id)}/file?path=AGENTS.md`)
+      .then(f => { if (active) setAgentsMd(FileTextDraft.from(f.content)); })
+      .catch(e => {
+        if (!active) return;
+        if (e instanceof ApiError && e.status === 404) setAgentsMd(FileTextDraft.from(''));
+        else setAgentsProblem(e.message);
+      });
+    return () => { active = false; };
+  }, [id, agentsLoad]);
 
   useEffect(() => {
     let active = true;
@@ -162,9 +175,10 @@ function WorkspaceDetail({ id }: { id: string }) {
   }
 
   async function saveAgentsMd() {
+    if (!agentsMd) return;
     setSaving(true);
     try {
-      await writeWorkspaceFile(id, 'AGENTS.md', agentsMd);
+      await writeWorkspaceFile(id, 'AGENTS.md', agentsMd.serialize());
       await reloadMeta();
       setErr(null);
     } catch (e: unknown) {
@@ -173,8 +187,6 @@ function WorkspaceDetail({ id }: { id: string }) {
       setSaving(false);
     }
   }
-
-  const agentToolset = tools.find(t => t.type === 'agent_toolset');
 
   async function saveTools(servers: McpServerSpec[], nextTools: AgentToolset[]) {
     if (!canEdit || !draft || toolsProblem || saving) throw new Error('Workspace tools are not ready to save.');
@@ -193,9 +205,10 @@ function WorkspaceDetail({ id }: { id: string }) {
   }
 
   async function toggleTool(tool: BuiltinToolCatalogEntry) {
-    const { name, enabled } = builtinSetting(tool, agentToolset);
+    const { enabled } = builtinSetting(tool, tools);
     try {
-      await saveTools(mcpServers, patchBuiltinConfigs(tools, [{ name, enabled: !enabled }]));
+      const changes = builtinConfigChanges([tool], tools, new Set(enabled ? [] : [tool.id]), new Map());
+      await saveTools(mcpServers, patchBuiltinConfigs(tools, changes));
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 409)) setErr(e instanceof Error ? e.message : 'Failed to save workspace tools');
     }
@@ -214,10 +227,40 @@ function WorkspaceDetail({ id }: { id: string }) {
   }
 
   async function openSkill(name: string) {
+    const request = ++skillRequest.current;
     setSelectedSkill(name);
-    const detail = await getWorkspaceResourceSkill(id, name);
-    setSkillMd(detail.markdown);
+    setSkillMd(undefined);
+    setErr(null);
+    try {
+      const detail = await getWorkspaceResourceSkill(id, name);
+      if (request === skillRequest.current) setSkillMd(FileTextDraft.from(detail.markdown));
+    } catch (e) {
+      if (request === skillRequest.current) setErr(e instanceof Error ? e.message : 'Failed to load skill');
+    }
   }
+
+  async function changeSkill(action: () => Promise<unknown>) {
+    setSaving(true);
+    setErr(null);
+    try {
+      await action();
+      await reloadSkills();
+      await reloadMeta();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to update skill');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!selectedMarket) return;
+    let active = true;
+    browseMarketplaceSkills(selectedMarket).then(items => {
+      if (active) setBrowse(items);
+    }).catch(e => { if (active) setErr(e.message); });
+    return () => { active = false; };
+  }, [selectedMarket]);
 
   return (
     <div className="console-page-legacy" style={{ padding: '36px 40px', maxWidth: 1040 }}>
@@ -282,10 +325,14 @@ function WorkspaceDetail({ id }: { id: string }) {
 
       {tab === 'agentsmd' && (
         <div>
+          {agentsProblem && <p role="alert">{agentsProblem} <button onClick={() => {
+            setAgentsProblem('');
+            setAgentsLoad(n => n + 1);
+          }}>Reload AGENTS.md</button></p>}
           <textarea
-            readOnly={!canEdit}
-            value={agentsMd}
-            onChange={e => setAgentsMd(e.target.value)}
+            readOnly={!canEdit || !agentsMd || saving}
+            value={agentsMd?.value ?? ''}
+            onChange={e => setAgentsMd(agentsMd?.edit(e.currentTarget.value, e.currentTarget.selectionEnd))}
             style={{
               width: '100%',
               minHeight: 320,
@@ -299,7 +346,7 @@ function WorkspaceDetail({ id }: { id: string }) {
           />
           <button
             onClick={saveAgentsMd}
-            disabled={!canEdit || saving}
+            disabled={!canEdit || !agentsMd || saving}
             style={{
               marginTop: 12,
               padding: '10px 16px',
@@ -325,24 +372,24 @@ function WorkspaceDetail({ id }: { id: string }) {
           <div style={{ ...card, padding: 0, overflow: 'hidden' }}>
             <div style={{ padding: 12, borderBottom: '1px solid #e2e8f0', display: 'flex', gap: 8 }}>
               <input
-                disabled={!canEdit}
+                disabled={!canEdit || saving}
                 value={newSkillName}
                 onChange={e => setNewSkillName(e.target.value)}
                 placeholder="skill-name"
                 style={{ flex: 1, padding: 8, borderRadius: 8, border: '1px solid #cbd5e1' }}
               />
               <button
-                disabled={!canEdit}
-                onClick={async () => {
+                disabled={!canEdit || !skillList || saving}
+                onClick={() => {
                   const name = newSkillName.trim();
                   if (!name) return;
                   if (skills.some(skill => skill.dirName === name)) { setErr('A skill with this name already exists. Open it to edit, or choose another name.'); return; }
                   const md = `---\nname: ${name}\ndescription: \n---\n\n# ${name}\n\n`;
-                  await putWorkspaceResourceSkill(id, name, md);
-                  setNewSkillName('');
-                  await reloadSkills();
-                  await openSkill(name);
-                  await reloadMeta();
+                  void changeSkill(async () => {
+                    await putWorkspaceResourceSkill(id, name, md);
+                    setNewSkillName('');
+                    await openSkill(name);
+                  });
                 }}
                 style={{
                   padding: '8px 10px',
@@ -360,6 +407,7 @@ function WorkspaceDetail({ id }: { id: string }) {
             {skills.map(sk => (
               <button
                 key={sk.dirName}
+                disabled={saving}
                 onClick={() => openSkill(sk.dirName)}
                 style={{
                   display: 'block',
@@ -387,12 +435,9 @@ function WorkspaceDetail({ id }: { id: string }) {
                 <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
                   <strong style={{ flex: 1 }}>{selectedSkill}</strong>
                   <button
-                    disabled={!canEdit}
-                    onClick={async () => {
-                      await putWorkspaceResourceSkill(id, selectedSkill, skillMd);
-                      await reloadSkills();
-                      await reloadMeta();
-                    }}
+                    disabled={!canEdit || !skillMd || saving}
+                    onClick={() => skillMd && changeSkill(() =>
+                      putWorkspaceResourceSkill(id, selectedSkill, skillMd.serialize()))}
                     style={{
                       padding: '6px 12px',
                       borderRadius: 8,
@@ -405,14 +450,14 @@ function WorkspaceDetail({ id }: { id: string }) {
                     Save
                   </button>
                   <button
-                    disabled={!canEdit}
-                    onClick={async () => {
+                    disabled={!canEdit || !skillMd || saving}
+                    onClick={() => {
                       if (!confirm(`Delete skill ${selectedSkill}?`)) return;
-                      await deleteWorkspaceResourceSkill(id, selectedSkill);
-                      setSelectedSkill(null);
-                      setSkillMd('');
-                      await reloadSkills();
-                      await reloadMeta();
+                      void changeSkill(async () => {
+                        await deleteWorkspaceResourceSkill(id, selectedSkill);
+                        setSelectedSkill(null);
+                        setSkillMd(undefined);
+                      });
                     }}
                     style={{
                       padding: '6px 12px',
@@ -428,9 +473,9 @@ function WorkspaceDetail({ id }: { id: string }) {
                   </button>
                 </div>
                 <textarea
-                  readOnly={!canEdit}
-                  value={skillMd}
-                  onChange={e => setSkillMd(e.target.value)}
+                  readOnly={!canEdit || !skillMd || saving}
+                  value={skillMd?.value ?? ''}
+                  onChange={e => setSkillMd(skillMd?.edit(e.currentTarget.value, e.currentTarget.selectionEnd))}
                   style={{
                     width: '100%',
                     minHeight: 340,
@@ -492,13 +537,13 @@ function WorkspaceDetail({ id }: { id: string }) {
               </div>
             )}
           </section>
-          <McpConnectionsEditor key={toolsLoad} readOnly={!canEdit || !draft} catalogDraft={catalogDraft}
+          <McpConnectionsEditor key={toolsLoad} version={draft?.version} readOnly={!canEdit || !draft} catalogDraft={catalogDraft}
             onDraftConsumed={() => setCatalogDraft(undefined)} servers={mcpServers} tools={tools} onSave={saveTools} />
           <section style={card}>
             <h3 style={{ margin: '0 0 12px' }}>Builtin toolset</h3>
             <div style={{ display: 'grid', gap: 8 }}>
               {catalog.map(t => {
-                const on = builtinSetting(t, agentToolset).enabled;
+                const on = builtinSetting(t, tools).enabled;
                 return (
                   <label key={t.id} style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
                     <input type="checkbox" checked={on} disabled={!canEdit || !draft} onChange={() => toggleTool(t)} />
@@ -677,11 +722,9 @@ function WorkspaceDetail({ id }: { id: string }) {
             <select
               aria-label="Marketplace source"
               value={selectedMarket}
-              onChange={async e => {
-                const mid = e.target.value;
-                setSelectedMarket(mid);
-                if (mid) setBrowse(await browseMarketplaceSkills(mid));
-                else setBrowse([]);
+              onChange={e => {
+                setBrowse([]);
+                setSelectedMarket(e.target.value);
               }}
               style={{
                 padding: 10,
