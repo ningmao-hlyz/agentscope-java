@@ -228,7 +228,7 @@ function SubagentEditor({ w, act, rawForm, initialPath = "" }: { w: ManagedWorks
                 name="name"
                 aria-label="子 Agent 名称"
                 readOnly={!!name}
-                defaultValue={name}
+                defaultValue={selection}
                 required
                 placeholder="例如 review"
               />

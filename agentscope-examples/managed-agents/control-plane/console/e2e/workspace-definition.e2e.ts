@@ -390,6 +390,35 @@ test('resource MCP form saves and removes only against the opened tools version'
   expect(state.errors).toEqual([]);
 });
 
+test('a new child draft restores its editable name when returning to the tab', async ({ page }) => {
+  await fixture(page, 'managed');
+  await page.route('**/api/workspaces/pack/subagents', route => route.fulfill({ json: [] }));
+  const name = 'weekly-review';
+  const markdown = 'Weekly draft';
+  const writes: unknown[] = [];
+  await page.route('**/api/workspaces/pack/subagents/' + name, route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { name, markdown, revision: 'v1' } });
+  });
+  const dialog = await openResourceEditor(page);
+  const childTab = dialog.getByRole('button', { name: '子 Agent', exact: true });
+  await childTab.click();
+  const nameField = dialog.getByLabel('子 Agent 名称');
+  const definition = dialog.getByLabel('子 Agent 定义');
+  await nameField.fill(name);
+  await definition.fill(markdown);
+  await dialog.getByRole('button', { name: '工作区', exact: true }).click();
+  await childTab.click();
+  await expect(nameField).toHaveValue(name);
+  await expect(nameField).toBeEditable();
+  const backup = dialog.getByLabel('未保存的草稿 · subagents/' + name + '.md');
+  await expect(backup).toHaveValue(markdown);
+  await definition.fill(await backup.inputValue());
+  await dialog.getByRole('button', { name: '保存子 Agent' }).click();
+  await expect(dialog.getByRole('status')).toContainText('子 Agent 已保存');
+  expect(writes).toEqual([{ markdown, createOnly: true }]);
+});
+
 test('resource child editors preserve raw Markdown and reject conflicting saves and deletes', async ({ page }) => {
   const state = await fixture(page, 'managed');
   const header = '---\r\n# keep the comment\r\nx-custom: "01"\r\ntools: []\r\n---\r\n\r\n';
