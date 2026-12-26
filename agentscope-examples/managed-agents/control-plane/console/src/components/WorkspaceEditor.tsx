@@ -15,7 +15,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { editedFileText } from '../lib/editedFileText';
+import { FileTextDraft } from '../lib/fileTextDraft';
 import { readFile, writeFile } from '../api/workspace';
 
 interface Props {
@@ -50,7 +50,7 @@ const S: Record<string, React.CSSProperties> = {
 const TEXT_EXT = /\.(md|txt|json|jsonl|ndjson|log|yaml|yml|toml|properties|conf|ini|csv|tsv|xml|html?|css|sql|sh|bash|zsh|java|py|ts|tsx|js|jsx|kt|go|rs|c|cpp|h|hpp)$/i;
 
 export default function WorkspaceEditor({ agentId, path, canEdit = false }: Props) {
-  const [content, setContent] = useState('');
+  const [content, setContent] = useState(() => FileTextDraft.from(''));
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -59,11 +59,11 @@ export default function WorkspaceEditor({ agentId, path, canEdit = false }: Prop
 
   useEffect(() => {
     if (!path) {
-      setContent(''); setErr(null);
+      setContent(FileTextDraft.from('')); setErr(null);
       return;
     }
     if (!viewable) {
-      setContent('');
+      setContent(FileTextDraft.from(''));
       setErr('Binary or unsupported file type. Download via API.');
       return;
     }
@@ -71,7 +71,7 @@ export default function WorkspaceEditor({ agentId, path, canEdit = false }: Prop
     setErr(null);
     let active = true;
     readFile(agentId, path)
-      .then(text => { if (active) setContent(text); })
+      .then(text => { if (active) setContent(FileTextDraft.from(text)); })
       .catch(e => { if (active) setErr(e instanceof Error ? e.message : 'Failed to read'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -87,7 +87,7 @@ export default function WorkspaceEditor({ agentId, path, canEdit = false }: Prop
         <span style={S.pathTxt}>{path}</span>
         <span style={S.readonlyBadge}>{canEdit ? 'draft' : 'read-only'}</span>
         {canEdit && viewable && <button disabled={loading || saving} onClick={async () => {
-          setSaving(true); setErr(null); try { await writeFile(agentId, path, content); } catch (e) { setErr(String(e)); } finally { setSaving(false); }
+          setSaving(true); setErr(null); try { await writeFile(agentId, path, content.serialize()); } catch (e) { setErr(String(e)); } finally { setSaving(false); }
         }}>{saving ? 'Saving…' : 'Save draft'}</button>}
         {err && <span style={{ ...S.status, ...S.err }}>{err}</span>}
       </div>
@@ -98,12 +98,12 @@ export default function WorkspaceEditor({ agentId, path, canEdit = false }: Prop
       ) : (
         <textarea
           style={S.textarea}
-          value={content.replace(/\r\n?/g, '\n')}
+          value={content.value}
           aria-label="Definition file content"
           readOnly={!canEdit || saving}
           onChange={e => {
             const { value, selectionEnd } = e.currentTarget;
-            setContent(previous => editedFileText(previous, value, selectionEnd));
+            setContent(previous => previous.edit(value, selectionEnd));
           }}
           spellCheck={false}
         />
