@@ -2,6 +2,7 @@ import { ModelSelect } from "@/features/models/ModelSelect";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { clearToken, getToken, signInPath } from "@/lib/apiClient";
+import { getAccountIdentity } from "@/lib/accountIdentity";
 import { useControlPlaneScope } from "@/app/ScopeContext";
 import { agentLabel } from "@/lib/agentLabel";
 import { ChatClients } from "@/features/chat/ChatClients";
@@ -344,6 +345,17 @@ function Chat({
       setWorking(false);
     }
   }
+  async function approve(turnId: string, interactionId: string, allow: boolean) {
+    // Keep an unacknowledged decision across navigation and reload in this tab.
+    const slot = JSON.stringify([
+      "managed-approval", client.space.tenant, client.space.name,
+      getAccountIdentity(getToken())?.userId, id, turnId, interactionId, allow,
+    ]);
+    const key = sessionStorage.getItem(slot) ?? crypto.randomUUID();
+    sessionStorage.setItem(slot, key);
+    await session.approve(turnId, interactionId, allow, key);
+    sessionStorage.removeItem(slot);
+  }
   async function send() {
     const input = draft.trim();
     if (!input) return;
@@ -583,22 +595,14 @@ function Chat({
                         <button
                           disabled={working}
                           className="primary"
-                          onClick={() =>
-                            void act(() =>
-                              session.approve(t.turnId, i.interactionId, true),
-                            )
-                          }
+                          onClick={() => void act(() => approve(t.turnId, i.interactionId, true))}
                         >
                           <Check size={15} />
                           允许一次
                         </button>
                         <button
                           disabled={working}
-                          onClick={() =>
-                            void act(() =>
-                              session.approve(t.turnId, i.interactionId, false),
-                            )
-                          }
+                          onClick={() => void act(() => approve(t.turnId, i.interactionId, false))}
                         >
                           拒绝
                         </button>
