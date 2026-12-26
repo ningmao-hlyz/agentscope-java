@@ -4224,7 +4224,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
     @Override
     public SessionResources.Snapshot resourceSnapshot(
             Lease lease, SessionResources.Version requested, List<String> namespace) {
-        return snapshot(lease, requested, List.copyOf(namespace));
+        return snapshot(lease, requested, SessionResources.Request.checkedNamespace(namespace));
     }
 
     private SessionResources.Snapshot snapshot(
