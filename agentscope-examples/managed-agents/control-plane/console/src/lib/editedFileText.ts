@@ -21,6 +21,15 @@ export function editedFileText(raw: string, text: string, caret: number) {
   const endings = raw.slice(rawStart, rawEnd).match(/\r\n?|\n/g) ?? [];
   const fallback = endings.at(-1) ?? raw.match(/\r\n?|\n/)![0];
   let line = 0;
-  const changed = text.slice(start, end).replace(/\n/g, () => endings[line++] ?? fallback);
-  return raw.slice(0, rawStart) + changed + raw.slice(rawEnd);
+  const chunks = [raw.slice(0, rawStart)];
+  function append(part: string) {
+    // Keep a bare CR followed by a separate LF from becoming one CRLF on reload.
+    if (chunks.at(-1)?.endsWith("\r") && part.startsWith("\n")) chunks.push("\n");
+    chunks.push(part);
+  }
+  for (const part of text.slice(start, end).match(/[^\n]+|\n/g) ?? []) {
+    append(part === "\n" ? endings[line++] ?? fallback : part);
+  }
+  append(raw.slice(rawEnd));
+  return chunks.join("");
 }
