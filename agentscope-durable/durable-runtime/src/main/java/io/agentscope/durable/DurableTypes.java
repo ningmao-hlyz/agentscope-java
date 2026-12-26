@@ -447,7 +447,23 @@ public final class DurableTypes {
             String kind,
             String status,
             boolean automatic,
-            JsonNode call) {}
+            JsonNode call) {
+        private static final String SIGNAL_PREFIX = "interaction:";
+        private static final String COMPACT_SIGNAL_PREFIX = "interaction-ref:";
+
+        /** Derive the internal wait/signal key while preserving the native request ID. */
+        public static String signalKey(String requestId) {
+            DurableJson.text(requestId, "interaction requestId");
+            if (requestId.length() <= DurableJson.MAX_TEXT_LENGTH - SIGNAL_PREFIX.length())
+                return SIGNAL_PREFIX + requestId;
+            // A separate prefix keeps compact keys distinct from every literal short ID.
+            return COMPACT_SIGNAL_PREFIX + DurableJson.hash(requestId);
+        }
+
+        static boolean isSignalKey(String key) {
+            return key.startsWith(SIGNAL_PREFIX) || key.startsWith(COMPACT_SIGNAL_PREFIX);
+        }
+    }
 
     public enum ControlKind {
         STEER,

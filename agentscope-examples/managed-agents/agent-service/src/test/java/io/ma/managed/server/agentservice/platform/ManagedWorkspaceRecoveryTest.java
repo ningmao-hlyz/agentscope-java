@@ -81,7 +81,7 @@ import reactor.core.publisher.Flux;
 class ManagedWorkspaceRecoveryTest {
     private static final String READ = "workspace_read_file";
     private static final String WRITE = "workspace_write_file";
-    private static final String WRITE_ID = "write-note";
+    private static final String WRITE_ID = "w".repeat(256);
     private static final String READ_ID = "read-note";
     private static final String PATH = "notes/result.txt";
     private static final String CONTENT = "first revision\n";
@@ -164,6 +164,8 @@ class ManagedWorkspaceRecoveryTest {
     @ParameterizedTest(name = "first workspace write, approval={0}")
     @ValueSource(booleans = {false, true})
     void firstWriteRequiresTheFrozenApproval(boolean approve) {
+        String turnId;
+        String gateId;
         try (var host = open(null)) {
             var turn = host.submit("always_ask");
             assertEquals(
@@ -185,10 +187,29 @@ class ManagedWorkspaceRecoveryTest {
             assertEquals(WRITE, gate.call().required("name").asText());
             assertEquals(DurableJson.value(CREATE), gate.call().required("arguments"));
 
-            host.respond(turn, gate.id(), approve);
+            turnId = turn.turnId();
+            gateId = gate.id();
+        }
+
+        try (var host = open(null)) {
+            var turn = host.runtime.getSession(THREAD.session()).getTurn(turnId);
+            assertEquals(gateId, only(turn.answerableInteractions()).id());
+            host.respond(turn, gateId, approve);
             host.finish(turn);
             var journal = host.checkpointJournal();
             var result = only(results(journal, WRITE_ID));
+            var applied =
+                    only(
+                            host
+                                    .runtime
+                                    .backend()
+                                    .events(THREAD.session(), null, 500)
+                                    .events()
+                                    .stream()
+                                    .filter(event -> event.type().equals("confirmation.applied"))
+                                    .toList());
+            assertEquals(gateId, applied.data().required("interactionId").textValue());
+            assertEquals(approve, applied.data().required("allowed").booleanValue());
             if (approve) {
                 success(result, WRITE);
                 assertEquals(1, writeDispatches(journal).size());

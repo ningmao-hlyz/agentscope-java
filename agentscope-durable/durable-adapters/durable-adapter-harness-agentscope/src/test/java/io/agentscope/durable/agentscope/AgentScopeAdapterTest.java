@@ -4138,6 +4138,22 @@ class AgentScopeAdapterTest {
 
     @Test
     void mixedApprovalAndHandsCompletionJoinInTheOriginalModelOrderAfterTakeover() {
+        String prefix = "w".repeat(255);
+        String deniedId = prefix + "b";
+        String approvedId = prefix + "c";
+        // Even a literal provider ID that looks like the compact suffix has its own approval.
+        String shortId = DurableJson.hash(approvedId);
+        var callIds = List.of(shortId, deniedId, approvedId);
+        var calls =
+                callIds.stream()
+                        .<ContentBlock>map(
+                                id ->
+                                        ToolUseBlock.builder()
+                                                .id(id)
+                                                .name("job")
+                                                .input(Map.of("value", callIds.indexOf(id)))
+                                                .build())
+                        .toList();
         var inputs = new ArrayList<List<Msg>>();
         var submitted = new ArrayList<ExecutionRequest>();
         Executor executor =
@@ -4184,25 +4200,7 @@ class AgentScopeAdapterTest {
                                                                     .build()))
                                             .build());
                         }
-                        return Flux.just(
-                                ChatResponse.builder()
-                                        .content(
-                                                List.of("a", "b", "c").stream()
-                                                        .<ContentBlock>map(
-                                                                id ->
-                                                                        ToolUseBlock.builder()
-                                                                                .id(id)
-                                                                                .name("job")
-                                                                                .input(
-                                                                                        Map.of(
-                                                                                                "value",
-                                                                                                id
-                                                                                                                .charAt(
-                                                                                                                        0)
-                                                                                                        - 'a'))
-                                                                                .build())
-                                                        .toList())
-                                        .build());
+                        return Flux.just(ChatResponse.builder().content(calls).build());
                     }
                 };
         var adapter = adapter(model, PermissionMode.DEFAULT, Map.of("job", "jobs"));
@@ -4226,7 +4224,7 @@ class AgentScopeAdapterTest {
                                                                 .asInt(),
                                                 interaction -> interaction.id()));
                 assertEquals(Set.of(0, 1, 2), pending.keySet());
-                var awaiting = turn.getToolCall("b");
+                var awaiting = turn.getToolCall(deniedId);
                 assertEquals(ToolExecutionStatus.WAITING, awaiting.status());
                 assertEquals("confirmation", awaiting.reason());
                 assertNull(awaiting.executionId());
@@ -4259,11 +4257,11 @@ class AgentScopeAdapterTest {
                                     Collectors.toMap(
                                             request -> request.call().callId(),
                                             request -> request));
-            assertEquals(Set.of("a", "c"), tools.keySet());
-            assertEquals(0, tools.get("a").call().arguments().path("value").asInt());
-            assertEquals(2, tools.get("c").call().arguments().path("value").asInt());
-            String a = tools.get("a").executionId();
-            String c = tools.get("c").executionId();
+            assertEquals(Set.of(shortId, approvedId), tools.keySet());
+            assertEquals(0, tools.get(shortId).call().arguments().path("value").asInt());
+            assertEquals(2, tools.get(approvedId).call().arguments().path("value").asInt());
+            String a = tools.get(shortId).executionId();
+            String c = tools.get(approvedId).executionId();
             backend.acceptResult(
                     thread,
                     c,
@@ -4283,13 +4281,13 @@ class AgentScopeAdapterTest {
                 replacement.tick(thread);
                 assertNull(replacement.lastFailure(thread));
                 assertEquals(TurnStatus.SUCCEEDED, turn.status().status());
-                var denied = turn.getToolCall("b");
+                var denied = turn.getToolCall(deniedId);
                 assertEquals(ToolExecutionStatus.DENIED, denied.status());
                 assertTrue(denied.applied());
                 assertNull(denied.executionId());
                 assertNotNull(denied.appliedAt());
                 var completed = turn.getToolExecution(a);
-                assertEquals(completed, turn.getToolCall("a"));
+                assertEquals(completed, turn.getToolCall(shortId));
                 assertEquals(ToolExecutionStatus.SUCCEEDED, completed.status());
                 assertTrue(completed.applied());
                 assertNotNull(completed.origin());
@@ -4310,8 +4308,7 @@ class AgentScopeAdapterTest {
                                                     .getContentBlocks(ToolResultBlock.class)
                                                     .stream())
                             .toList();
-            assertEquals(
-                    List.of("a", "b", "c"), ordered.stream().map(ToolResultBlock::getId).toList());
+            assertEquals(callIds, ordered.stream().map(ToolResultBlock::getId).toList());
             assertEquals(1, messages.size());
             assertEquals(
                     List.of(ToolResultState.SUCCESS, ToolResultState.DENIED, ToolResultState.ERROR),

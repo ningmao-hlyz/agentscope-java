@@ -41,6 +41,7 @@ import io.agentscope.durable.DurableTypes.Commit;
 import io.agentscope.durable.DurableTypes.DelegationDeny;
 import io.agentscope.durable.DurableTypes.DelegationPolicy;
 import io.agentscope.durable.DurableTypes.EventInput;
+import io.agentscope.durable.DurableTypes.Interaction;
 import io.agentscope.durable.DurableTypes.JournalAppend;
 import io.agentscope.durable.DurableTypes.LiveEventInput;
 import io.agentscope.durable.DurableTypes.RunChange;
@@ -576,7 +577,7 @@ final class BackendThreadJournal implements ThreadJournal {
                 view.put("id", DurableJson.hash(List.of(context.lease().turnId(), requestId)));
                 view.put("requestId", requestId);
                 view.put("turnId", context.lease().turnId());
-                view.put("key", "interaction:" + requestId);
+                view.put("key", Interaction.signalKey(requestId));
                 view.put("kind", String.valueOf(data.get("kind")));
                 boolean requested = "interaction/requested".equals(event.type());
                 view.put(

@@ -815,7 +815,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
     private static boolean waitsForInteraction(TurnData turn) {
         return turn.status == TurnStatus.WAITING
                 && turn.waiting != null
-                && turn.waiting.key().startsWith("interaction:");
+                && Interaction.isSignalKey(turn.waiting.key());
     }
 
     private <T> T change(ThreadKey key, BiFunction<State, Long, T> action) {
@@ -4644,7 +4644,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
     }
 
     private static void appendApprovalApplied(State state, TurnData turn, Signal signal) {
-        if (!signal.key().startsWith("interaction:") || !signal.value().isBoolean()) return;
+        if (!Interaction.isSignalKey(signal.key()) || !signal.value().isBoolean()) return;
         var response = state.messages.get(inputMessageId(turn.id, signal.id(), "respond"));
         if (response == null || !response.hasNonNull("interactionId")) return;
         String interactionId = response.required("interactionId").asText();
