@@ -496,6 +496,25 @@ function WorkspaceTools({ w, act }: { w: ManagedWorkspace; act: Action }) {
     </Load>
   );
 }
+function PublishedVersions({ w, apply }: { w: ManagedWorkspace; apply: (version: number) => void }) {
+  const [requested, setRequested] = useState(false);
+  return (
+    <details onToggle={e => { if (e.currentTarget.open) setRequested(true); }}>
+      <summary>已发布版本</summary>
+      {requested && (
+        <Load read={() => w.revisions()}>
+          {rows => rows.map(r => (
+            <div className="row" key={r.version}>
+              v{r.version} · {new Date(r.createdAt).toLocaleString()}
+              <button onClick={() => apply(r.version)}>应用此版本</button>
+            </div>
+          ))}
+        </Load>
+      )}
+    </details>
+  );
+}
+
 function rawFilePath(input: HTMLInputElement) {
   const name = input.readOnly ? input.value : input.value.trim();
   return input.name === "name" && name ? `subagents/${name}.md` : name;
@@ -764,29 +783,7 @@ export function AgentResources({
                             </details>
                           )}
                           {tab === "工作区" && (
-                            <details>
-                              <summary>已发布版本</summary>
-                              <Load read={() => w.revisions()}>
-                                {(rows) =>
-                                  rows.map((r) => (
-                                    <div className="row" key={r.version}>
-                                      v{r.version} ·{" "}
-                                      {new Date(r.createdAt).toLocaleString()}
-                                      <button
-                                        onClick={() =>
-                                          act(
-                                            () => apply(r.version),
-                                            "已切换工作区版本",
-                                          )
-                                        }
-                                      >
-                                        应用此版本
-                                      </button>
-                                    </div>
-                                  ))
-                                }
-                              </Load>
-                            </details>
+                            <PublishedVersions w={w} apply={version => act(() => apply(version), "已切换工作区版本")} />
                           )}
                         </div>
                       )}
