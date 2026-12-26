@@ -1,8 +1,14 @@
 # Durable 平台独立进程测试
 
-在仓库根目录用 `mvn -B -T1C -Pmanaged-agents -pl :managed-agents-agent-service,:managed-agents-tool-worker -am package` 打包测试服务。
-安装 `psycopg[binary]` 和 `agentscope-examples/managed-agents/control-plane/sdk/python` 中的 SDK。
-在 `agentscope-examples/managed-agents/control-plane/sdk/dsh` 中运行 `npm ci` 和 `npm run build`。
+以下命令均在仓库根目录执行。先打包测试服务并构建 DSH 客户端。
+
+```sh
+mvn -B -T1C -Pmanaged-agents -pl :managed-agents-agent-service,:managed-agents-tool-worker,:managed-agents-gateway -am package
+npm --prefix agentscope-examples/managed-agents/control-plane/sdk/dsh ci
+npm --prefix agentscope-examples/managed-agents/control-plane/sdk/dsh run build
+```
+
+在运行夹具的 Python 环境中安装 `psycopg[binary]` 和 `agentscope-examples/managed-agents/control-plane/sdk/python` 中的 SDK。
 使用独立测试 PostgreSQL 和支持 LiteTopic 的 RocketMQ 5 gRPC Proxy。
 用 `MANAGED_DURABLE_MQ_NAMESPACE=managed-local` 运行 `agentscope-examples/managed-agents/deploy/managed-mq-init.sh` 初始化命名空间。
 测试进程的 `DURABLE_TEST_MQ_NAMESPACE` 应与初始化的命名空间一致。并行运行夹具时为每个夹具分配独立的 MQ 命名空间。
@@ -14,7 +20,7 @@ export DURABLE_TEST_MQ_ENDPOINT='localhost:8081'
 python3 agentscope-examples/managed-agents/tests/durable-platform/run.py
 ```
 
-测试创建独立 schema，启动三个打包后的 JVM 和本地模型/资源服务。在派发后终止 Brain，
+默认场景创建独立 schema，启动 Agent Service、Tool Worker 和本地模型/资源服务。在派发后终止 Brain，
 工具执行后重启 Hands，再重启 Brain；断言工具副作用仅一次、主模型调用两次、Run 成功结束，
 并验证事件游标回放。测试直接读取已完成构建的 JAR，运行期间不要重新构建。日志与 schema 保留供检查，finally 会停止全部测试 JVM。
 不使用真实模型或云 Sandbox 凭证。
@@ -25,7 +31,7 @@ python3 agentscope-examples/managed-agents/tests/durable-platform/run.py
 
 ## 工作区文件跨副本回归
 
-在仓库根目录运行。沿用上方隔离的 PostgreSQL 和已初始化的 RocketMQ 命名空间。
+使用普通用户运行。沿用上方隔离的 PostgreSQL 和已初始化的 RocketMQ 命名空间。
 此场景需要 Python 的 `psycopg` 以及已打包的 Agent Service 和 Tool Worker JAR。
 
 ```sh
@@ -37,3 +43,22 @@ python3 agentscope-examples/managed-agents/tests/durable-platform/run.py --works
 每轮只核对本轮工具调用 ID 对应的返回。场景覆盖会话隔离、只读和只写 Agent、版本冲突和 PostgreSQL 文件历史。
 
 原 Hands 工具在同名沙箱路径上写入和读回随机二进制数据。末行 JSON 含两个进程的 PID、数据库 schema、会话 ID 及 Run ID。
+
+## Gateway 切换与活跃租约接管
+
+使用没有挂载 `/workspace` 的 POSIX 普通用户。夹具会实际验证两个副本各自的工作目录拒绝写入。`--haproxy-drain` 和 `--active-lease` 需要 PATH 中有 `haproxy`。每个场景都沿用原 Gateway 地址。
+
+| 命令选项 | 故障与验收条件 |
+| --- | --- |
+| `--gateway-failover` | 已批准的工具产生第一次副作用后仍在等待。夹具终止 A 并让后续 TCP 连接转到已启动的 B。客户端用 A 的最后一个 SSE 游标收到下一条事件。同一 Run 成功结束，工具副作用只发生一次。 |
+| `--gateway-failover --restart-hands` | 先确认旧 Hands 退出，再放行工具。新的 Hands 恢复工具结果。`--gateway-failover` 也接受 `DURABLE_TEST_RESTART_HANDS=1`。 |
+| `--haproxy-drain` | A 停止后由 HAProxy 健康检查自动摘流。Gateway 和 Hands 都访问 B。同一 Run 完成，工具结果只应用一次。 |
+| `--active-lease` | A 的模型请求尚未返回，数据库仍记录有效租约。终止 A 后，B 以更高的租约 epoch 接管同一 Run 并读回 A 在上一轮提交的回复。 |
+
+例如运行带 Hands 重启的场景。
+
+```sh
+python3 agentscope-examples/managed-agents/tests/durable-platform/run.py --gateway-failover --restart-hands
+```
+
+每次运行会输出 schema 和运行目录。末行 JSON 包含场景名和目标 Run ID。游标续读、自动摘流和活跃租约接管分别以对应场景的结果为准。
