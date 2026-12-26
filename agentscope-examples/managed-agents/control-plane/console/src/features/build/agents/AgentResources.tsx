@@ -1,6 +1,6 @@
 // Copyright 2024-2026 the original author or authors.
 // Licensed under the Apache License, Version 2.0.
-import { useState } from "react";
+import { useRef, useState, type RefObject, type TextareaHTMLAttributes } from "react";
 import { Plus } from "lucide-react";
 import type { ManagedAgentClient, ManagedDefinition, ManagedMemoryStore, ManagedWorkspace } from "@agentscope-ai/managed-agents-sdk";
 import { patchBuiltinConfigs } from "@/api/tools";
@@ -158,20 +158,62 @@ function MemoryEditor({
     </Load>
   );
 }
-// Textareas normalize line endings. Keep the draft's endings when writing raw Markdown.
-function editedMarkdown(text: string, original?: string) {
-  if (!original?.includes("\r")) return text;
-  const endings = original.match(/\r\n|\r|\n/g)!;
+// A textarea exposes LF even for CRLF and CR. Splice the changed span into the raw text.
+function editedMarkdown(raw: string, text: string, caret: number) {
+  if (!raw.includes("\r")) return text;
+  const previous = raw.replace(/\r\n?/g, "\n");
+  // A pure insertion/deletion among identical lines is anchored by the caret.
+  const prefixLimit = caret - Math.max(0, text.length - previous.length);
+  let start = 0, rawStart = 0;
+  while (start < prefixLimit && previous[start] === text[start]) {
+    rawStart += raw.startsWith("\r\n", rawStart) ? 2 : 1;
+    start++;
+  }
+  let oldEnd = previous.length, end = text.length, rawEnd = raw.length;
+  while (oldEnd > start && end > start && previous[oldEnd - 1] === text[end - 1]) {
+    rawEnd -= raw.endsWith("\r\n", rawEnd) ? 2 : 1;
+    oldEnd--;
+    end--;
+  }
+  const endings = raw.slice(rawStart, rawEnd).match(/\r\n?|\n/g) ?? [];
+  const fallback = endings.at(-1) ?? raw.match(/\r\n?|\n/)![0];
   let line = 0;
-  return text.replace(/\n/g, () => endings[line++] ?? endings[endings.length - 1]);
+  const changed = text.slice(start, end).replace(/\n/g, () => endings[line++] ?? fallback);
+  return raw.slice(0, rawStart) + changed + raw.slice(rawEnd);
 }
 
-function SubagentEditor({ w, act }: { w: ManagedWorkspace; act: Action }) {
-  const [name, select] = useState("");
+function RawMarkdown({
+  defaultValue = "",
+  ...props
+}: TextareaHTMLAttributes<HTMLTextAreaElement> & { defaultValue?: string }) {
+  const [raw, setRaw] = useState(defaultValue);
+  return (
+    <>
+      <textarea
+        {...props}
+        defaultValue={defaultValue}
+        onChange={e => {
+          const { value, selectionEnd } = e.currentTarget;
+          setRaw(previous => editedMarkdown(previous, value, selectionEnd));
+        }}
+      />
+      <input type="hidden" name="markdown" value={raw} />
+    </>
+  );
+}
+
+type RawEditorProps = {
+  rawForm: RefObject<HTMLFormElement>;
+  initialChild?: string;
+};
+
+function SubagentEditor({ w, act, rawForm, initialChild = "" }: { w: ManagedWorkspace; act: Action } & RawEditorProps) {
+  const [selection, select] = useState(initialChild);
   return (
     <Load read={() => w.subagentDrafts()}>
       {(drafts) => {
-        const draft = drafts.find((s) => s.name === name);
+        const draft = drafts.find((s) => s.name === selection);
+        const name = draft?.name ?? "";
         return (
           <>
             <Select
@@ -183,12 +225,14 @@ function SubagentEditor({ w, act }: { w: ManagedWorkspace; act: Action }) {
             />
             <form
               key={name}
+              ref={rawForm}
+              data-workspace={w.id}
               onSubmit={submit((data) =>
                 act(
                   () =>
                     w.putSubagent(
                       str(data, "name"),
-                      editedMarkdown(str(data, "definition"), draft?.markdown),
+                      str(data, "markdown"),
                       name ? { expectedRevision: draft?.revision ?? "" } : { createOnly: true },
                     ),
                   "子 Agent 已保存，请发布并应用",
@@ -203,7 +247,7 @@ function SubagentEditor({ w, act }: { w: ManagedWorkspace; act: Action }) {
                 required
                 placeholder="例如 review"
               />
-              <textarea
+              <RawMarkdown
                 aria-label="子 Agent 定义"
                 name="definition"
                 defaultValue={
@@ -246,13 +290,14 @@ function DraftEditor({
   w,
   skill,
   act,
+  rawForm,
+  initialChild,
 }: {
   w: ManagedWorkspace;
   skill: boolean;
   act: Action;
-}) {
-  const [path, choose] = useState("");
-  const child = !skill && childFileName(path);
+} & RawEditorProps) {
+  const [selection, choose] = useState(!skill && initialChild ? `subagents/${initialChild}.md` : "");
   return (
     <Load
       read={async () =>
@@ -261,8 +306,12 @@ function DraftEditor({
           : (await w.files()).files
       }
     >
-      {(paths) => (
-        <>
+      {(paths) => {
+        const path = paths.includes(selection) ? selection : "";
+        const child = !skill && childFileName(path);
+        const raw = !skill && (!path || !!child);
+        const TextInput = raw ? RawMarkdown : "textarea";
+        return <>
           <Select
             label={skill ? "Skill" : "工作区文件"}
             rows={paths.map((id) => ({ id, name: id }))}
@@ -291,6 +340,8 @@ function DraftEditor({
           >
             {(doc) => (
               <form
+                ref={raw ? rawForm : undefined}
+                data-workspace={w.id}
                 onSubmit={submit((f) =>
                   act(async () => {
                     const key = str(f, "key").trim();
@@ -302,7 +353,7 @@ function DraftEditor({
                     else if (childName)
                       await w.putSubagent(
                         childName,
-                        editedMarkdown(str(f, "text"), doc.text),
+                        str(f, "markdown"),
                         path ? { expectedRevision: doc.revision ?? "" } : { createOnly: true },
                       );
                     else await w.write(key, str(f, "text"));
@@ -321,7 +372,7 @@ function DraftEditor({
                 </label>
                 <label>
                   {skill ? "SKILL.md" : "文件内容"}
-                  <textarea
+                  <TextInput
                     rows={6}
                     required
                     name="text"
@@ -356,8 +407,8 @@ function DraftEditor({
               </form>
             )}
           </Load>
-        </>
-      )}
+        </>;
+      }}
     </Load>
   );
 }
@@ -486,9 +537,21 @@ export function AgentResources({
 }) {
   const [workspace, select] = useState(""),
     [memory, choose] = useState("");
+  const rawForm = useRef<HTMLFormElement>(null);
+  const [backups, setBackups] = useState<{ workspace: string; name: string; markdown: string }[]>([]);
+  function keepConflict(tab: string) {
+    const form = rawForm.current;
+    if (!form) return;
+    const data = new FormData(form);
+    const name = tab === "子 Agent" ? str(data, "name") : childFileName(str(data, "key").trim());
+    if (!name) return;
+    const backup = { workspace: form.dataset.workspace!, name, markdown: str(data, "markdown") };
+    setBackups(previous => [backup, ...previous.filter(b => b.workspace !== backup.workspace || b.name !== name)]);
+  }
   return (
     <Window
       title="工作区与记忆"
+      onConflictRefresh={keepConflict}
       tabs={["工作区", "子 Agent", "Skill", "MCP", "记忆"]}
       close={close}
     >
@@ -584,6 +647,8 @@ export function AgentResources({
                 {(items) => {
                   const selected = workspace || d.workspaceId || items[0]?.id,
                     w = selected && c.workspace(selected);
+                  const drafts = backups.filter(b => b.workspace === selected);
+                  const rawEditor = { rawForm, initialChild: drafts[0]?.name };
                   const apply = async (version?: number) => {
                     if (w) {
                       await c.adoptWorkspace(
@@ -653,16 +718,29 @@ export function AgentResources({
                       {w && (
                         <div key={w.id} className="stack">
                           {tab === "子 Agent" ? (
-                            <SubagentEditor w={w} act={act} />
+                            <SubagentEditor w={w} act={act} {...rawEditor} />
                           ) : tab === "MCP" ? (
                             <McpEditor w={w} act={act} />
                           ) : (
                             <DraftEditor
+                              {...rawEditor}
                               w={w}
                               skill={tab === "Skill"}
                               act={act}
                             />
                           )}
+                          {(tab === "子 Agent" || tab === "工作区") && drafts.map(backup => (
+                            <div key={backup.name}>
+                              <label>
+                                冲突前的草稿 · subagents/{backup.name}.md
+                                <textarea readOnly rows={6} value={backup.markdown} />
+                              </label>
+                              <p>请在上方选择同一文件，对照最新内容手工合并后保存。</p>
+                              <button type="button" onClick={() => setBackups(previous => previous.filter(b => b !== backup))}>
+                                移除草稿副本
+                              </button>
+                            </div>
+                          ))}
                           {tab === "工作区" && (
                             <details>
                               <summary>沙箱与 Durable 工作区文件权限</summary>

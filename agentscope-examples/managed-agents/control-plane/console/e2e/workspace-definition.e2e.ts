@@ -452,3 +452,79 @@ test('resource child editors preserve raw Markdown and reject conflicting saves 
   expect(state.saves).toEqual([]);
   expect(state.errors).toEqual([]);
 });
+
+const rawChildPath = 'subagents/review.md';
+async function rawChildFixture(page: Page, tab: string, markdown: string) {
+  const { errors } = await fixture(page, 'managed');
+  const child = { name: 'review', revision: 'v1', markdown };
+  const writes: { expectedRevision?: string; markdown: string }[] = [];
+  await page.route('**/api/workspaces/pack/subagents', route => route.fulfill({ json: [child] }));
+  await page.route('**/api/workspaces/pack/subagents/review', route => {
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    if (body.expectedRevision !== child.revision)
+      return route.fulfill({ status: 409, json: { error: 'Child changed' } });
+    child.markdown = body.markdown;
+    child.revision += '-saved';
+    return route.fulfill({ json: child });
+  });
+  const dialog = await openResourceEditor(page, [rawChildPath]);
+  const file = tab === '工作区';
+  await dialog.getByRole('button', { name: tab, exact: true }).click();
+  const select = dialog.getByRole('combobox', { name: file ? '工作区文件' : '子 Agent', exact: true });
+  const open = () => select.selectOption(file ? rawChildPath : 'review');
+  await open();
+  const editor = dialog.getByLabel(file ? '文件内容' : '子 Agent 定义');
+  await expect(editor).toHaveValue(markdown.replace(/\r\n?/g, '\n'));
+  const save = dialog.getByRole('button', { name: file ? '保存草稿' : '保存子 Agent' });
+  return { child, writes, dialog, editor, save, open, errors };
+}
+
+for (const tab of ['子 Agent', '工作区']) {
+  test(`raw Markdown in ${tab} keeps the conflicting draft across refresh for manual merge`, async ({ page }) => {
+    const { child, writes, dialog, editor, save, errors } = await rawChildFixture(page, tab, 'base\r\n');
+    await editor.fill('我的更改\n');
+    Object.assign(child, { revision: 'v2', markdown: '对方的更改\n' });
+    await save.click();
+    await expect(dialog.getByRole('alert')).toContainText('Child changed');
+    await save.click();
+    await expect.poll(() => writes).toEqual(Array(2).fill({ expectedRevision: 'v1', markdown: '我的更改\r\n' }));
+    await expect(dialog.getByRole('alert')).toContainText('Child changed');
+    await editor.fill('我的更改和补充\n');
+    await dialog.getByRole('button', { name: '刷新设置' }).click();
+    await expect(editor).toHaveValue('对方的更改\n');
+    const backup = dialog.getByRole('textbox', { name: '冲突前的草稿 · ' + rawChildPath });
+    await expect(backup).toHaveValue('我的更改和补充\n');
+    await expect(backup).not.toBeEditable();
+    expect(child.markdown).toBe('对方的更改\n');
+    expect(writes).toHaveLength(2);
+
+    await editor.fill(await editor.inputValue() + await backup.inputValue());
+    await save.click();
+    await expect(dialog.getByRole('status')).toContainText('已保存');
+    expect(writes[2]).toEqual({ expectedRevision: 'v2', markdown: '对方的更改\n我的更改和补充\n' });
+    expect(errors).toEqual([]);
+  });
+
+  test(`raw Markdown in ${tab} preserves untouched bytes during line insertion and deletion`, async ({ page }) => {
+    const original = '相同\r\n相同\n---\r\nx-custom: "01"\n---\r\n\n末行';
+    const { child, editor, save, open, dialog, errors } = await rawChildFixture(page, tab, original);
+    await editor.press('Control+Home');
+    await page.keyboard.insertText('相同\n');
+    await editor.press('Control+End');
+    await page.keyboard.insertText('！');
+    await save.click();
+    await expect(dialog.getByRole('status')).toContainText('已保存');
+    expect(Buffer.from(child.markdown)).toEqual(Buffer.from('相同\r\n' + original + '！'));
+
+    await open();
+    await expect(editor).toHaveValue(child.markdown.replaceAll('\r\n', '\n'));
+    await editor.press('Control+Home');
+    await editor.press('Shift+ArrowDown');
+    await editor.press('Backspace');
+    await save.click();
+    await expect.poll(() => child.revision).toBe('v1-saved-saved');
+    expect(Buffer.from(child.markdown)).toEqual(Buffer.from(original + '！'));
+    expect(errors).toEqual([]);
+  });
+}
