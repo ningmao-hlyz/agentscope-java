@@ -72,22 +72,28 @@ public final class SessionResources {
             if (operation != null && !operation.readOnly())
                 DurableJson.text(requestId, "requestId");
             if (operation == null
-                    || namespace == null
-                    || namespace.size() > 32
                     || expectedVersion < 0
                     || limit < 0
                     || limit > 1000
                     || offset < 0
                     || offset > 1_000_000)
                 throw new IllegalArgumentException("Invalid resource request");
-            namespace = List.copyOf(namespace);
-            namespace.forEach(part -> DurableJson.text(part, "namespace"));
+            namespace = checkedNamespace(namespace);
             if (operation != Operation.SEARCH) DurableJson.text(key, "resource key");
             if (operation == Operation.PUT || operation == Operation.CAS) {
                 if (value == null || !value.isObject())
                     throw new IllegalArgumentException("Resource value must be an object");
             }
             value = DurableJson.copy(value);
+        }
+
+        /** Validate and freeze the namespace shared by all keys in one resource request. */
+        public static List<String> checkedNamespace(List<String> namespace) {
+            if (namespace == null || namespace.size() > 32)
+                throw new IllegalArgumentException("Invalid resource request");
+            var scope = List.copyOf(namespace);
+            scope.forEach(part -> DurableJson.text(part, "namespace"));
+            return scope;
         }
     }
 
