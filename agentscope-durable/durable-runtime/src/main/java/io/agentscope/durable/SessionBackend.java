@@ -506,7 +506,7 @@ public interface SessionBackend extends AutoCloseable {
     /** Load one exact namespace from the same committed view as the full snapshot. */
     default SessionResources.Snapshot resourceSnapshot(
             Lease lease, SessionResources.Version version, List<String> namespace) {
-        var scope = List.copyOf(namespace);
+        var scope = SessionResources.Request.checkedNamespace(namespace);
         return resourceSnapshot(lease, version).inNamespace(scope);
     }
 

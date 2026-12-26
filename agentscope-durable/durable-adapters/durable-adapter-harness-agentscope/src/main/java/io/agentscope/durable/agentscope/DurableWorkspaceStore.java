@@ -48,24 +48,44 @@ public final class DurableWorkspaceStore implements BaseStore {
 
     private record Key(List<String> namespace, String name) {}
 
-    private static final class ReadView {
+    private final class ReadView {
         private final Map<Key, SessionResources.Value> values = new LinkedHashMap<>();
 
         private record Listing(String prefix, List<String> keys) {}
 
         // Retain only the most recent prefix in each namespace while paging that directory.
         private final Map<List<String>, Listing> listings = new HashMap<>();
-        private final long basePosition;
+        private final SessionResources.Version base;
+        private final List<String> scope;
         private final Map<Key, Long> applied = new HashMap<>();
+        private boolean baseLoaded;
 
-        ReadView(SessionResources.Snapshot snapshot) {
-            basePosition = snapshot.version().position();
-            for (var item : snapshot.values())
-                values.put(new Key(item.namespace(), item.key()), item);
+        ReadView(SessionResources.Version base, List<String> scope) {
+            this.base = base;
+            this.scope = scope;
+        }
+
+        private void loadBase() {
+            if (baseLoaded) return;
+            try (var timing =
+                    PreparationTiming.start("workspace.snapshot", context.lease().turnId())) {
+                var snapshot =
+                        scope == null
+                                ? context.resourceSnapshot(base)
+                                : context.resourceSnapshot(base, scope);
+                for (var item : snapshot.values()) {
+                    var key = new Key(item.namespace(), item.key());
+                    // Earlier writes and deletions in this view take precedence over the base.
+                    if (!applied.containsKey(key)) values.put(key, item);
+                }
+                baseLoaded = true;
+            }
         }
 
         synchronized SessionResources.Value get(List<String> namespace, String key) {
-            return values.get(new Key(namespace, DurableJson.text(key, "resource key")));
+            var point = new Key(namespace, DurableJson.text(key, "resource key"));
+            if (!baseLoaded && !applied.containsKey(point)) loadBase();
+            return values.get(point);
         }
 
         synchronized List<SessionResources.Value> getMany(
@@ -80,13 +100,13 @@ public final class DurableWorkspaceStore implements BaseStore {
 
         synchronized List<SessionResources.Value> search(
                 List<String> namespace, int limit, int offset) {
-            if (limit == 0) return List.of();
             return page(namespace, "", limit, offset).stream()
                     .map(name -> values.get(new Key(namespace, name)))
                     .toList();
         }
 
         private List<String> page(List<String> namespace, String prefix, int limit, int offset) {
+            loadBase();
             var listing = listings.get(namespace);
             if (listing == null || !listing.prefix().equals(prefix)) {
                 var names =
@@ -113,7 +133,7 @@ public final class DurableWorkspaceStore implements BaseStore {
             var key = new Key(List.copyOf(namespace), name);
             // A receipt may describe an earlier write to a path that has since changed or
             // been deleted. Never roll the overlay back past that later mutation.
-            if (version <= applied.getOrDefault(key, basePosition)) return;
+            if (version <= applied.getOrDefault(key, base.position())) return;
             applied.put(key, version);
             if (value.isNull()) {
                 if (values.remove(key) != null) listings.remove(namespace);
@@ -180,11 +200,7 @@ public final class DurableWorkspaceStore implements BaseStore {
         if (snapshot == null) {
             var pinned = log == null ? null : log.workspaceVersion();
             var version = pinned == null ? currentVersion : pinned;
-            if (byNamespace) snapshot = namespaceViews(version);
-            else {
-                var full = loadView(version, null);
-                snapshot = ns -> full;
-            }
+            snapshot = snapshotViews(version, byNamespace);
         }
         reads.set(snapshot);
         try {
@@ -194,24 +210,20 @@ public final class DurableWorkspaceStore implements BaseStore {
         }
     }
 
-    private Function<List<String>, ReadView> namespaceViews(SessionResources.Version version) {
+    private Function<List<String>, ReadView> snapshotViews(
+            SessionResources.Version version, boolean byNamespace) {
+        if (!byNamespace) {
+            var full = new ReadView(version, null);
+            return ns -> full;
+        }
         // Finalization hooks may share this pinned view across worker threads.
         var views = new ConcurrentHashMap<List<String>, ReadView>();
-        return ns -> views.computeIfAbsent(List.copyOf(ns), key -> loadView(version, key));
-    }
-
-    private ReadView loadView(SessionResources.Version version, List<String> namespace) {
-        try (var timing = PreparationTiming.start("workspace.snapshot", context.lease().turnId())) {
-            return new ReadView(
-                    namespace == null
-                            ? context.resourceSnapshot(version)
-                            : context.resourceSnapshot(version, namespace));
-        }
+        return ns -> views.computeIfAbsent(List.copyOf(ns), key -> new ReadView(version, key));
     }
 
     SessionResources.Version beginFinalization(SessionResources.Version version) {
         var base = version == null ? currentVersion : version;
-        finalization = namespaceViews(base);
+        finalization = snapshotViews(base, true);
         return base;
     }
 
@@ -370,6 +382,7 @@ public final class DurableWorkspaceStore implements BaseStore {
         var request = new Request(null, Operation.SEARCH, namespace, null, null, 0, limit, offset);
         var views = pinnedViews();
         if (views != null) {
+            if (limit == 0) return List.of();
             var scope = request.namespace();
             return views.apply(scope).search(scope, limit, offset).stream()
                     .map(this::item)

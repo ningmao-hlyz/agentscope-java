@@ -588,7 +588,7 @@ public final class HttpSessionBackend implements SessionBackend {
     @Override
     public SessionResources.Snapshot resourceSnapshot(
             Lease lease, SessionResources.Version version, List<String> namespace) {
-        var scope = List.copyOf(namespace);
+        var scope = SessionResources.Request.checkedNamespace(namespace);
         SessionResources.Snapshot snapshot;
         try {
             snapshot =
