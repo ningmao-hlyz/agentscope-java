@@ -58,6 +58,7 @@ import io.agentscope.durable.DurableRuntime.HarnessModule;
 import io.agentscope.durable.DurableRuntime.Registration;
 import io.agentscope.durable.DurableTypes.Commit;
 import io.agentscope.durable.DurableTypes.EventInput;
+import io.agentscope.durable.DurableTypes.Interaction;
 import io.agentscope.durable.DurableTypes.JournalAppend;
 import io.agentscope.durable.DurableTypes.Signal;
 import io.agentscope.durable.DurableTypes.ThreadBinding;
@@ -657,7 +658,7 @@ public final class AgentScopeAdapter implements HarnessAdapter {
                                 DurableJson.hash(result)));
                 continue;
             }
-            String signalKey = "interaction:" + id;
+            String signalKey = Interaction.signalKey(id);
             var signal =
                     frame.signals().stream().filter(s -> s.key().equals(signalKey)).findFirst();
             if (signal.isEmpty()) {
@@ -874,7 +875,8 @@ public final class AgentScopeAdapter implements HarnessAdapter {
                     automatic
                             ? null
                             : new WaitCondition(
-                                    "interaction:" + request.data().get("requestId"), 0));
+                                    Interaction.signalKey((String) request.data().get("requestId")),
+                                    0));
         } else {
             waitFor(context, log, new WaitCondition("continue", 0));
         }
@@ -1269,7 +1271,7 @@ public final class AgentScopeAdapter implements HarnessAdapter {
             if ("external_execution".equals(request.data().get("kind"))
                     && !request.data().containsKey("phaseBinding")
                     && !executions.containsKey(call.getId())) {
-                String signalKey = "interaction:" + request.data().get("requestId");
+                String signalKey = Interaction.signalKey((String) request.data().get("requestId"));
                 frame.signals().stream()
                         .filter(signal -> signal.key().equals(signalKey))
                         .findFirst()

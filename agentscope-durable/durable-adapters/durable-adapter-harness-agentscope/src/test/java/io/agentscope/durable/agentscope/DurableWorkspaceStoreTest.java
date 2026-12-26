@@ -47,6 +47,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -199,6 +201,91 @@ class DurableWorkspaceStoreTest {
             assertEquals(
                     List.of(store.get(NAMESPACE, "dir/z")),
                     store.getMany(NAMESPACE, List.of("dir/b", "dir/z")));
+        }
+    }
+
+    @Test
+    void pinnedPointReadsUseTheSameKeyLimitsAsLiveReads() throws Exception {
+        try (var backend = LocalBackend.open(directory)) {
+            var store = new DurableWorkspaceStore(start(backend));
+            var boundary = "😀".repeat(128);
+            store.put(NAMESPACE, boundary, Map.of("text", "kept"));
+            var row = store.get(NAMESPACE, boundary);
+            Runnable check =
+                    () -> {
+                        assertEquals(
+                                List.of(row, row),
+                                store.getMany(NAMESPACE, List.of(boundary, boundary)));
+                        assertEquals(
+                                DurableException.Code.INVALID,
+                                assertThrows(
+                                                DurableException.class,
+                                                () -> store.get(NAMESPACE, boundary + "a"))
+                                        .code());
+                        assertEquals(
+                                DurableException.Code.INVALID,
+                                assertThrows(
+                                                DurableException.class,
+                                                () ->
+                                                        store.getMany(
+                                                                NAMESPACE, List.of(boundary, " ")))
+                                        .code());
+                        assertThrows(
+                                IllegalArgumentException.class,
+                                () -> store.getMany(NAMESPACE, Arrays.asList(boundary, null)));
+                    };
+            check.run();
+            store.readSnapshotByNamespace(
+                    () -> {
+                        check.run();
+                        return null;
+                    });
+        }
+    }
+
+    @Test
+    void pinnedPagesKeepReplayOrderAcrossMutationAndNamespaceChanges() throws Exception {
+        try (var backend = LocalBackend.open(directory)) {
+            var store = new DurableWorkspaceStore(start(backend));
+            var other = List.of("other");
+            for (String key : List.of("dir/c", "z", "dir/b", "dir/a")) {
+                store.put(NAMESPACE, key, Map.of("text", key));
+            }
+            store.put(other, "dir/other", Map.of());
+            store.readSnapshot(
+                    () -> {
+                        var ordered =
+                                List.of("dir/a", "dir/b", "dir/c").stream()
+                                        .sorted(Comparator.comparing(DurableJson::hash))
+                                        .toList();
+                        assertEquals(
+                                ordered.subList(0, 2), store.listKeys(NAMESPACE, "dir/", 2, 0));
+                        assertEquals(
+                                ordered.subList(2, 3), store.listKeys(NAMESPACE, "dir/", 2, 2));
+                        assertTrue(
+                                store.listKeys(NAMESPACE, "dir/", 1, Integer.MAX_VALUE).isEmpty());
+                        assertEquals(List.of("dir/other"), store.listKeys(other, "dir/", 2, 0));
+                        var replacement = Map.<String, Object>of("text", "changed");
+                        var removed = ordered.get(0);
+                        var kept = ordered.get(1);
+                        store.search(NAMESPACE, 2, 0);
+                        store.put(NAMESPACE, kept, replacement);
+                        assertEquals(
+                                replacement,
+                                store.search(NAMESPACE, 10, 0).stream()
+                                        .filter(item -> item.key().equals(kept))
+                                        .findFirst()
+                                        .orElseThrow()
+                                        .value());
+                        store.delete(NAMESPACE, removed);
+                        store.put(NAMESPACE, "dir/new", Map.of());
+                        var updated =
+                                List.of(kept, ordered.get(2), "dir/new").stream()
+                                        .sorted(Comparator.comparing(DurableJson::hash))
+                                        .toList();
+                        assertEquals(updated, store.listKeys(NAMESPACE, "dir/", 100, 0));
+                        return null;
+                    });
         }
     }
 

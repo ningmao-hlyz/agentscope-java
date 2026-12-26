@@ -24,7 +24,6 @@ import io.agentscope.durable.SessionResources.Operation;
 import io.agentscope.harness.agent.filesystem.remote.store.BaseStore;
 import io.agentscope.harness.agent.filesystem.remote.store.StoreItem;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,12 +48,12 @@ public final class DurableWorkspaceStore implements BaseStore {
     private record Key(List<String> namespace, String name) {}
 
     private static final class ReadView {
-        // Directory mutations use this order to assign finalization receipt IDs.
-        private static final Comparator<String> SEARCH_KEY_ORDER =
-                Comparator.comparing(DurableJson::hash);
-
         private final Map<Key, SessionResources.Value> values = new LinkedHashMap<>();
 
+        private record Listing(String prefix, List<String> keys) {}
+
+        // Retain only the most recent prefix in each namespace while paging that directory.
+        private final Map<List<String>, Listing> listings = new HashMap<>();
         private final long basePosition;
         private final Map<Key, Long> applied = new HashMap<>();
 
@@ -65,39 +64,50 @@ public final class DurableWorkspaceStore implements BaseStore {
         }
 
         synchronized SessionResources.Value get(List<String> namespace, String key) {
-            return values.get(new Key(namespace, key));
+            return values.get(new Key(namespace, DurableJson.text(key, "resource key")));
         }
 
         synchronized List<SessionResources.Value> getMany(
                 List<String> namespace, List<String> keys) {
-            return keys.stream()
-                    .map(key -> values.get(new Key(namespace, key)))
-                    .filter(Objects::nonNull)
-                    .toList();
+            if (keys.stream().anyMatch(Objects::isNull))
+                throw new IllegalArgumentException("key must not be null");
+            return keys.stream().map(key -> get(namespace, key)).filter(Objects::nonNull).toList();
         }
 
         synchronized List<String> listKeys(
                 List<String> namespace, String prefix, int limit, int offset) {
-            return values.keySet().stream()
-                    .filter(
-                            key ->
-                                    key.namespace().equals(namespace)
-                                            && key.name().startsWith(prefix))
-                    .map(Key::name)
-                    .sorted(SEARCH_KEY_ORDER)
-                    .skip(offset)
-                    .limit(limit)
-                    .toList();
+            return page(namespace, prefix, limit, offset);
         }
 
         synchronized List<SessionResources.Value> search(
                 List<String> namespace, int limit, int offset) {
-            return values.values().stream()
-                    .filter(value -> value.namespace().equals(namespace))
-                    .sorted(Comparator.comparing(SessionResources.Value::key, SEARCH_KEY_ORDER))
-                    .skip(offset)
-                    .limit(limit)
+            return page(namespace, "", limit, offset).stream()
+                    .map(name -> values.get(new Key(namespace, name)))
                     .toList();
+        }
+
+        private List<String> page(List<String> namespace, String prefix, int limit, int offset) {
+            if (offset < 0 || limit < 0) throw new IllegalArgumentException("Invalid pagination");
+            var listing = listings.get(namespace);
+            if (listing == null || !listing.prefix().equals(prefix)) {
+                var names =
+                        values.keySet().stream()
+                                .filter(
+                                        key ->
+                                                key.namespace().equals(namespace)
+                                                        && key.name().startsWith(prefix))
+                                .map(Key::name)
+                                // Keep live search order: replay assigns receipt IDs in this order.
+                                .map(name -> Map.entry(name, DurableJson.hash(name)))
+                                .sorted(Map.Entry.comparingByValue())
+                                .map(Map.Entry::getKey)
+                                .toList();
+                listing = new Listing(prefix, names);
+                listings.put(List.copyOf(namespace), listing);
+            }
+            var names = listing.keys();
+            int start = Math.min(offset, names.size());
+            return List.copyOf(names.subList(start, start + Math.min(limit, names.size() - start)));
         }
 
         synchronized void apply(List<String> namespace, String name, JsonNode value, long version) {
@@ -106,8 +116,12 @@ public final class DurableWorkspaceStore implements BaseStore {
             // been deleted. Never roll the overlay back past that later mutation.
             if (version <= applied.getOrDefault(key, basePosition)) return;
             applied.put(key, version);
-            if (value.isNull()) values.remove(key);
-            else values.put(key, new SessionResources.Value(namespace, name, value, version));
+            if (value.isNull()) {
+                if (values.remove(key) != null) listings.remove(namespace);
+            } else {
+                var item = new SessionResources.Value(namespace, name, value, version);
+                if (values.put(key, item) == null) listings.remove(namespace);
+            }
         }
     }
 
