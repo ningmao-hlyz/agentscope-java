@@ -236,6 +236,10 @@ For the dedicated JDBC extension (`agentscope-extensions-mysql`), override
 JDBC batch reads preserve the key column's equality rules and return the requested
 key spelling, including repeated keys. This also applies to the dedicated `PostgresBaseStore`
 when the existing key column uses a case-insensitive collation.
+With the generic JDBC store, a remote filesystem move commits only if every destination key
+can be stored with the requested spelling. For example, renaming `Draft.md` to `draft.md`
+succeeds with SQLite’s default `BINARY` collation. An existing `NOCASE` key column can
+cause the move to fail and roll back, preserving the original file.
 The built-in SQL dialects match literal key prefixes before pagination, preserving the
 column's sort order. On MySQL both JDBC stores bypass loss of key characters in narrower
 connection character sets for `listKeys` and `getMany`; point reads retain their existing
