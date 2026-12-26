@@ -310,6 +310,36 @@ test("workspace MCP edits reject incomplete snapshots before writing", async (t)
   assert.deepEqual(await w.tools(), { version: 4, tools: [], mcpServers: [] });
 });
 
+test("workspace file conditions use the revision returned with the exact content", async (t) => {
+  const w = client.workspace("w");
+  const path = "AGENTS.md";
+  const route = base + "/api/workspaces/w/file";
+  const fetch = t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, route + "?path=AGENTS.md");
+    return Response.json({ path, content: "draft\r\n", revision: "r1" });
+  });
+  const opened = await w.read(path);
+  fetch.mock.mockImplementation(async (url, init) => {
+    assert.equal(url, route);
+    assert.deepEqual(JSON.parse(init.body), { path, content: "", expectedRevision: "r1" });
+    return Response.json({ path, revision: "r2" });
+  });
+  const saved = await w.write(path, "", { expectedRevision: opened.revision });
+  assert.equal(saved.revision, "r2");
+  fetch.mock.mockImplementation(async (url, init) => {
+    assert.equal(init.method, "DELETE");
+    assert.equal(url, route + "?path=AGENTS.md&expectedRevision=r2");
+    return Response.json({ error: "changed" }, { status: 409 });
+  });
+  await assert.rejects(w.remove(path, { expectedRevision: saved.revision }), (err) => err.status === 409);
+  fetch.mock.mockImplementation(async (_, init) => {
+    assert.deepEqual(JSON.parse(init.body), { path, content: "new", createOnly: true });
+    return Response.json({ path });
+  });
+  await assert.rejects(w.write(path, "new", { createOnly: true }), (err) => err.code === "PROTOCOL");
+  assert.throws(() => w.write(path, "", { createOnly: true, expectedRevision: "r2" }), (err) => err.code === "VERSION");
+});
+
 test("workspace child files use raw Markdown and the opened child revision", async (t) => {
   const w = client.workspace("w");
   const markdown = "---\r\n# keep this comment\r\nx-vendor: true\r\n---\r\n\r\nReview.\r\n";

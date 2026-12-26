@@ -84,13 +84,22 @@ function checkSubagentDraft(draft: WorkspaceSubagent) {
     throw new Fault("PROTOCOL", "Missing subagent Markdown or revision. Reload before editing.");
 }
 
-type ChildRevision = { expectedRevision: string };
-type ChildWrite = { createOnly: true; expectedRevision?: never } | ChildRevision;
+type FileRevision = { expectedRevision: string };
+type FileWrite = { createOnly: true; expectedRevision?: never } | FileRevision;
 
 function requireRevision(expectedRevision?: string) {
-  if (!expectedRevision?.trim())
-    throw new Fault("VERSION", "Use the opened subagent revision");
+  if (typeof expectedRevision !== "string" || !expectedRevision.trim())
+    throw new Fault("VERSION", "Use the opened file revision");
   return expectedRevision;
+}
+
+function filePrecondition(condition: FileWrite) {
+  if ("createOnly" in condition && condition.createOnly === true) {
+    if (condition.expectedRevision !== undefined)
+      throw new Fault("VERSION", "Use createOnly or expectedRevision");
+    return { createOnly: true as const };
+  }
+  return { expectedRevision: requireRevision(condition.expectedRevision) };
 }
 
 function part(value: string) {
@@ -220,13 +229,11 @@ export class ManagedWorkspace {
   subagent(name: string) {
     return this.read(this.workerPath(name));
   }
-  putSubagent(name: string, markdown: string, condition: ChildWrite): Promise<WorkspaceSubagent & { path: string }>;
-  putSubagent(name: string, markdown: string, condition?: ChildWrite): Promise<{ path: string }>;
-  putSubagent(name: string, markdown: string, condition?: ChildWrite) {
+  putSubagent(name: string, markdown: string, condition: FileWrite): Promise<WorkspaceSubagent & { path: string }>;
+  putSubagent(name: string, markdown: string, condition?: FileWrite): Promise<{ path: string }>;
+  putSubagent(name: string, markdown: string, condition?: FileWrite) {
     if (condition === undefined) return this.write(this.workerPath(name), markdown);
-    const precondition = "createOnly" in condition && condition.createOnly === true
-      ? { createOnly: true }
-      : { expectedRevision: requireRevision(condition.expectedRevision) };
+    const precondition = filePrecondition(condition);
     const path = precondition.createOnly ? this.workerPath(name) : "subagents/" + name + ".md";
     return this.client.call<WorkspaceSubagent>(
       this.base + "/subagents/" + part(name),
@@ -239,7 +246,7 @@ export class ManagedWorkspace {
       return { ...draft, path };
     });
   }
-  removeSubagent(name: string, condition?: ChildRevision) {
+  removeSubagent(name: string, condition?: FileRevision) {
     if (condition === undefined) return this.remove(this.workerPath(name));
     const expectedRevision = requireRevision(condition.expectedRevision);
     return this.client.call<void>(
@@ -254,23 +261,31 @@ export class ManagedWorkspace {
     return this.client.call<{ files: string[] }>(this.base + "/files");
   }
   read(path: string) {
-    return this.client.call<{ path: string; content: string }>(
+    return this.client.call<{ path: string; content: string; revision?: string }>(
       this.base + "/file?path=" + relative(path),
     );
   }
-  write(path: string, content: string) {
+  write(path: string, content: string, condition: FileWrite): Promise<{ path: string; revision: string }>;
+  write(path: string, content: string, condition?: FileWrite): Promise<{ path: string }>;
+  write(path: string, content: string, condition?: FileWrite) {
     relative(path);
-    return this.client.call<{ path: string }>(
+    const precondition = condition === undefined ? undefined : filePrecondition(condition);
+    return this.client.call<{ path: string; revision?: string }>(
       this.base + "/file",
-      { path, content },
+      { path, content, ...precondition },
       undefined,
       undefined,
       "PUT",
-    );
+    ).then((saved) => {
+      if (precondition && (typeof saved?.revision !== "string" || !saved.revision.trim()))
+        throw new Fault("PROTOCOL", "Missing saved file revision. Reload before editing.");
+      return saved;
+    });
   }
-  remove(path: string) {
+  remove(path: string, condition?: FileRevision) {
+    const query = condition === undefined ? "" : "&expectedRevision=" + encodeURIComponent(requireRevision(condition.expectedRevision));
     return this.client.call<void>(
-      this.base + "/file?path=" + relative(path),
+      this.base + "/file?path=" + relative(path) + query,
       undefined,
       undefined,
       undefined,
