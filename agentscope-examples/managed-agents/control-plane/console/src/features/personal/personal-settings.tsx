@@ -118,9 +118,12 @@ export function Load<T>({
 }) {
   const [row, put] = useState<{ value: T }>(),
     [error, fail] = useState("");
+  const pending = useRef<Promise<T>>();
   useEffect(() => {
     let alive = true;
-    read().then(
+    // StrictMode replays the effect on the same instance while its read is in flight.
+    pending.current ??= read().finally(() => { pending.current = undefined; });
+    pending.current.then(
       (value) => {
         if (alive) put({ value });
       },

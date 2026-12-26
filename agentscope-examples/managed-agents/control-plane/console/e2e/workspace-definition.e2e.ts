@@ -1095,4 +1095,11 @@ test('browsing listed child files reads only the selected content', async ({ pag
   }
   expect(lists).toBe(0);
   expect(reads).toEqual(paths);
+
+  children[0].markdown = 'updated one\n';
+  children[0].revision = 'rev-one-updated';
+  await dialog.getByLabel('工作区文件').selectOption(paths[0]);
+  await expect(dialog.getByLabel('文件内容')).toHaveValue(children[0].markdown);
+  expect(reads).toEqual([...paths, paths[0]]);
+  expect(lists).toBe(0);
 });
