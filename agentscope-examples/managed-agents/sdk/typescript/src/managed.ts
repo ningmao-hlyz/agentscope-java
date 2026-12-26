@@ -216,10 +216,16 @@ export function projectSession(
   const { cursor, sequence } = view.snapshot;
   const p = view.snapshot.projection ?? {};
   const runs = view.snapshot.runs ?? [];
+  const responses = Object.values(p.signals ?? {}).filter(
+    (s) => s.turnId && s.key && (s.status === "accepted" || s.status === "applied"),
+  );
   const interactions = Object.values(p.interactions ?? {})
     .filter(
       (i) =>
-        i.kind === "confirmation" && i.status === "pending" && !i.automatic,
+        i.kind === "confirmation" &&
+        i.status === "pending" &&
+        !i.automatic &&
+        !responses.some((s) => s.turnId === i.turnId && s.key === i.key),
     )
     .map((i) => ({
       interactionId: String(i.id),

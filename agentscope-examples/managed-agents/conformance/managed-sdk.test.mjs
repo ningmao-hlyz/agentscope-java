@@ -124,6 +124,46 @@ test("only pending human confirmations address the logical turn", async (t) => {
   const a = snap.interactions[0];
   await session.approve(a.turnId, a.interactionId, false, "decision1");
 });
+test("a pending confirmation is answered only by a live response for its turn and key", async (t) => {
+  const wire = view();
+  const { interactions } = wire.snapshot.projection;
+  wire.snapshot.runs[0].status = "PAUSED";
+  const first = interactions.prompt;
+  first.key = "interaction:native";
+  interactions.second = { ...first, id: "second", key: "interaction:other" };
+  const signal = { turnId: "turn", key: first.key, signalId: "answer", status: "accepted" };
+  wire.snapshot.projection.signals = {
+    answer: signal,
+    unrelated: { ...signal, turnId: "another-turn", key: interactions.second.key },
+  };
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, base + "/v1/sessions/session1");
+    assert.equal(init.method, "GET");
+    return Response.json(wire);
+  });
+  const pending = async () => (await session.snapshot()).interactions.map(i => i.interactionId);
+  assert.deepEqual(await pending(), ["second"]);
+  signal.status = "withdrawn";
+  assert.deepEqual(await pending(), ["decision", "second"]);
+  wire.snapshot.projection.signals.retry = { ...signal, signalId: "retry", status: "applied" };
+  assert.deepEqual(await pending(), ["second"]);
+});
+
+test("incomplete legacy signal data leaves a pending confirmation available", async (t) => {
+  const wire = view();
+  const { prompt } = wire.snapshot.projection.interactions;
+  const signal = { turnId: "turn", status: "accepted" };
+  wire.snapshot.projection.signals = { answer: signal };
+  t.mock.method(globalThis, "fetch", async () => Response.json(wire));
+  const pending = async () => (await session.snapshot()).interactions.map(i => i.interactionId);
+  assert.deepEqual(await pending(), ["decision"]);
+  prompt.key = "interaction:native";
+  Object.assign(signal, { key: prompt.key, turnId: undefined, runId: prompt.runId });
+  assert.deepEqual(await pending(), ["decision"]);
+  Object.assign(signal, { turnId: prompt.turnId, status: undefined });
+  assert.deepEqual(await pending(), ["decision"]);
+});
+
 async function snapshotNoteIds(t, positions) {
   const wire = view("9007199254740993");
   for (const [id, sequence] of positions) {
