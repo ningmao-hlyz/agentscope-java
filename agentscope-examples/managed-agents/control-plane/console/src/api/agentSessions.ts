@@ -193,7 +193,9 @@ export const getAgentSessionCapabilities = async (session: string, signal?: Abor
 export const getAgentTurnCapabilities = async (session: string, turn: string, signal?: AbortSignal): Promise<AgentTurnCapabilities> => {
   const run = await managedRequest<DurableRun>(session, 'run', { runId: turn }, 'read', signal);
   const active = !['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(run.status);
-  const commands = active ? ['cancel', 'steer', 'inject', ...(run.waiting?.key.startsWith('interaction:') ? ['actions'] : [])] : [];
+  const waitKey = run.waiting?.key;
+  const interaction = waitKey?.startsWith('interaction:') || waitKey?.startsWith('interaction-ref:');
+  const commands = active ? ['cancel', 'steer', 'inject', ...(interaction ? ['actions'] : [])] : [];
   return { runtime_kind: 'managed', configuration_revision: '', available_commands: commands,
     supported_commands: Object.fromEntries(commands.map(name => [name, true])), checkpoint_restore: false,
     action_scope: turn, files: false, file_input: false, artifacts: false };
