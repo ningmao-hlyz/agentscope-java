@@ -15,6 +15,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
+import { editedFileText } from '../lib/editedFileText';
 import { readFile, writeFile } from '../api/workspace';
 
 interface Props {
@@ -97,10 +98,13 @@ export default function WorkspaceEditor({ agentId, path, canEdit = false }: Prop
       ) : (
         <textarea
           style={S.textarea}
-          value={content}
+          value={content.replace(/\r\n?/g, '\n')}
           aria-label="Definition file content"
           readOnly={!canEdit || saving}
-          onChange={e => setContent(e.target.value)}
+          onChange={e => {
+            const { value, selectionEnd } = e.currentTarget;
+            setContent(previous => editedFileText(previous, value, selectionEnd));
+          }}
           spellCheck={false}
         />
       )}

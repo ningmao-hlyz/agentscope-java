@@ -6,6 +6,7 @@ import type { ManagedAgentClient, ManagedDefinition, ManagedMemoryStore, Managed
 import { patchBuiltinConfigs } from "@/api/tools";
 import { fetchBuiltinToolCatalog, getWorkspaceTools, putWorkspaceTools } from "@/api/workspaces";
 import { BuiltinToolForm } from "@/components/ToolsCatalogPanel";
+import { editedFileText } from "@/lib/editedFileText";
 import { submit, str } from "@/lib/formFields";
 import { Window, Load, type Action } from "@/features/personal/personal-settings";
 import "@/features/personal/personal.css";
@@ -158,30 +159,6 @@ function MemoryEditor({
     </Load>
   );
 }
-// A textarea exposes LF even for CRLF and CR. Splice the changed span into the raw text.
-function editedMarkdown(raw: string, text: string, caret: number) {
-  if (!raw.includes("\r")) return text;
-  const previous = raw.replace(/\r\n?/g, "\n");
-  // A pure insertion/deletion among identical lines is anchored by the caret.
-  const prefixLimit = caret - Math.max(0, text.length - previous.length);
-  let start = 0, rawStart = 0;
-  while (start < prefixLimit && previous[start] === text[start]) {
-    rawStart += raw.startsWith("\r\n", rawStart) ? 2 : 1;
-    start++;
-  }
-  let oldEnd = previous.length, end = text.length, rawEnd = raw.length;
-  while (oldEnd > start && end > start && previous[oldEnd - 1] === text[end - 1]) {
-    rawEnd -= raw.endsWith("\r\n", rawEnd) ? 2 : 1;
-    oldEnd--;
-    end--;
-  }
-  const endings = raw.slice(rawStart, rawEnd).match(/\r\n?|\n/g) ?? [];
-  const fallback = endings.at(-1) ?? raw.match(/\r\n?|\n/)![0];
-  let line = 0;
-  const changed = text.slice(start, end).replace(/\n/g, () => endings[line++] ?? fallback);
-  return raw.slice(0, rawStart) + changed + raw.slice(rawEnd);
-}
-
 function RawMarkdown({
   defaultValue = "",
   ...props
@@ -194,7 +171,7 @@ function RawMarkdown({
         defaultValue={defaultValue}
         onChange={e => {
           const { value, selectionEnd } = e.currentTarget;
-          setRaw(previous => editedMarkdown(previous, value, selectionEnd));
+          setRaw(previous => editedFileText(previous, value, selectionEnd));
         }}
       />
       <input type="hidden" name="markdown" value={raw} />
@@ -309,8 +286,6 @@ function DraftEditor({
       {(paths) => {
         const path = paths.includes(selection) ? selection : "";
         const child = !skill && childFileName(path);
-        const raw = !skill && (!path || !!child);
-        const TextInput = raw ? RawMarkdown : "textarea";
         return <>
           <Select
             label={skill ? "Skill" : "工作区文件"}
@@ -340,7 +315,7 @@ function DraftEditor({
           >
             {(doc) => (
               <form
-                ref={raw ? rawForm : undefined}
+                ref={skill ? undefined : rawForm}
                 data-workspace={w.id}
                 onSubmit={submit((f) =>
                   act(async () => {
@@ -349,14 +324,14 @@ function DraftEditor({
                     if (!path && paths.includes(key))
                       throw Error("已有同名内容，请选择后再编辑");
                     if (skill)
-                      await w.putSkill(key, str(f, "text"), doc.resources);
+                      await w.putSkill(key, str(f, "markdown"), doc.resources);
                     else if (childName)
                       await w.putSubagent(
                         childName,
                         str(f, "markdown"),
                         path ? { expectedRevision: doc.revision ?? "" } : { createOnly: true },
                       );
-                    else await w.write(key, str(f, "text"));
+                    else await w.write(key, str(f, "markdown"));
                   }, "已保存到工作区草稿，请发布并应用到 Agent"),
                 )}
               >
@@ -372,7 +347,7 @@ function DraftEditor({
                 </label>
                 <label>
                   {skill ? "SKILL.md" : "文件内容"}
-                  <TextInput
+                  <RawMarkdown
                     rows={6}
                     required
                     name="text"
@@ -538,15 +513,19 @@ export function AgentResources({
   const [workspace, select] = useState(""),
     [memory, choose] = useState("");
   const rawForm = useRef<HTMLFormElement>(null);
-  const [backups, setBackups] = useState<{ workspace: string; name: string; markdown: string }[]>([]);
+  const nextBackupId = useRef(0);
+  const [backups, setBackups] = useState<{ id: number; workspace: string; name: string; markdown: string }[]>([]);
   function keepConflict(tab: string) {
     const form = rawForm.current;
     if (!form) return;
     const data = new FormData(form);
     const name = tab === "子 Agent" ? str(data, "name") : childFileName(str(data, "key").trim());
     if (!name) return;
-    const backup = { workspace: form.dataset.workspace!, name, markdown: str(data, "markdown") };
-    setBackups(previous => [backup, ...previous.filter(b => b.workspace !== backup.workspace || b.name !== name)]);
+    const backup = { id: nextBackupId.current++, workspace: form.dataset.workspace!, name, markdown: str(data, "markdown") };
+    setBackups(previous => [
+      backup,
+      ...previous.filter(b => b.workspace !== backup.workspace || b.name !== name || b.markdown !== backup.markdown),
+    ]);
   }
   return (
     <Window
@@ -730,7 +709,7 @@ export function AgentResources({
                             />
                           )}
                           {(tab === "子 Agent" || tab === "工作区") && drafts.map(backup => (
-                            <div key={backup.name}>
+                            <div key={backup.id}>
                               <label>
                                 冲突前的草稿 · subagents/{backup.name}.md
                                 <textarea readOnly rows={6} value={backup.markdown} />
