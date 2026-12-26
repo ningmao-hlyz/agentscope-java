@@ -50,9 +50,9 @@ public final class DurableWorkspaceStore implements BaseStore {
     private static final class ReadView {
         private final Map<Key, SessionResources.Value> values = new LinkedHashMap<>();
 
-        // Each directory walk pages one prefix. Keep at most its last listing per namespace.
         private record Listing(String prefix, List<String> keys) {}
 
+        // Retain only the most recent prefix in each namespace while paging that directory.
         private final Map<List<String>, Listing> listings = new HashMap<>();
         private final long basePosition;
         private final Map<Key, Long> applied = new HashMap<>();
@@ -107,7 +107,7 @@ public final class DurableWorkspaceStore implements BaseStore {
             }
             var names = listing.keys();
             int start = Math.min(offset, names.size());
-            return names.subList(start, start + Math.min(limit, names.size() - start));
+            return List.copyOf(names.subList(start, start + Math.min(limit, names.size() - start)));
         }
 
         synchronized void apply(List<String> namespace, String name, JsonNode value, long version) {
