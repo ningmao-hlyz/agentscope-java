@@ -453,11 +453,29 @@ public final class DurableTypes {
 
         /** Derive the internal wait/signal key while preserving the native request ID. */
         public static String signalKey(String requestId) {
-            DurableJson.text(requestId, "interaction requestId");
+            if (requestId == null
+                    || requestId.isBlank()
+                    || requestId.codePointCount(0, requestId.length())
+                            > DurableJson.MAX_TEXT_LENGTH)
+                throw new DurableException(
+                        DurableException.Code.INVALID, "Invalid interaction requestId");
             if (requestId.length() <= DurableJson.MAX_TEXT_LENGTH - SIGNAL_PREFIX.length())
                 return SIGNAL_PREFIX + requestId;
             // A separate prefix keeps compact keys distinct from every literal short ID.
             return COMPACT_SIGNAL_PREFIX + DurableJson.hash(requestId);
+        }
+
+        /** The scoped result ID is a digest of the Turn, provider call and interaction kind. */
+        public static String resultSignalKey(String resultInteractionId) {
+            return COMPACT_SIGNAL_PREFIX + resultInteractionId;
+        }
+
+        /** Older projections can hold a literal key that only fits the JSON code-point limit. */
+        static String effectiveSignalKey(JsonNode interaction) {
+            String key = interaction.required("key").asText();
+            return key.length() > DurableJson.MAX_TEXT_LENGTH && key.startsWith(SIGNAL_PREFIX)
+                    ? signalKey(interaction.required("requestId").asText())
+                    : key;
         }
 
         static boolean isSignalKey(String key) {

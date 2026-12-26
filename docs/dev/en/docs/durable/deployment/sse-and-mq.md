@@ -245,6 +245,14 @@ Start compatible replicas that can read existing state before removing the old i
 
 A timeout returns `false`. Until closed, an SSE Worker keeps retrying result delivery, including POSTs in backoff. You can call `drain` again to wait longer. A draining Worker cannot restart. Retain the ledger and workspace for its replacement if shutdown is necessary. Drain waits for local provider calls and result acknowledgements. Detached external jobs can keep running.
 
+### Upgrading Java interaction handling
+
+A Session can contain an older pending projection with a literal `interaction:` key. Supplementary characters can put that key over 256 UTF-16 code units even when it fits the JSON limit of 256 code points. The upgraded runtime accepts a response at the original public interaction ID and uses a bounded internal key. A Turn that already reached a terminal state stays terminal.
+
+Drain old Java Brain and API/backend replicas before enabling long IDs or manual tool results that follow approval. An older adapter can wait on a different key for the same provider call. An older backend can also fail when it derives an event ID from a long response request ID. After approval, respond to the current `external_execution` interaction ID with the tool output. The provider call ID stays the same in both phases.
+
+Before a downgrade, finish affected Turns on the upgraded replicas or restore a consistent pre-upgrade backup. A drain can leave Turns parked for a response. Check pending interactions before handing the store back to an older binary.
+
 ### Observe scheduling
 
 | Symptom | Check first |

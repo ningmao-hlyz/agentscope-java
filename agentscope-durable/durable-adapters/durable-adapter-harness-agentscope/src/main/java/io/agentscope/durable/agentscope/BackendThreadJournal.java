@@ -81,6 +81,7 @@ final class BackendThreadJournal implements ThreadJournal {
     private final Map<String, JsonNode> delegationContexts = new LinkedHashMap<>();
     private final String initialInputId;
     private final JsonNode initialInput;
+    private final Map<String, JournalEvent> interactionRequests = new LinkedHashMap<>();
     private final Set<String> sealed = new HashSet<>();
     private final List<String> signalsToApply = new ArrayList<>();
     private final Set<String> unappliedToolCalls = new HashSet<>();
@@ -189,6 +190,7 @@ final class BackendThreadJournal implements ThreadJournal {
                 if (event.seq() != ++position)
                     throw new DurableException(
                             DurableException.Code.CONFLICT, "Native journal is discontinuous");
+                rememberInteraction(event);
                 cached.withArray("events").add(entry);
                 messages.accept(event);
                 previews.accept(event);
@@ -292,15 +294,39 @@ final class BackendThreadJournal implements ThreadJournal {
         captures.get(id).accept(chunk);
     }
 
+    private void rememberInteraction(JournalEvent event) {
+        if ("interaction/requested".equals(event.type())
+                && context.lease().turnId().equals(event.turnId()))
+            interactionRequests.put((String) event.data().get("requestId"), event);
+    }
+
+    static String interactionSignalKey(Map<String, Object> data) {
+        return data.get("resultInteractionId") instanceof String resultId
+                ? Interaction.resultSignalKey(resultId)
+                : Interaction.signalKey((String) data.get("requestId"));
+    }
+
     private JournalEvent capture(JournalEvent event) {
-        if (!durableTools.isEmpty() && "interaction/requested".equals(event.type())) {
+        if ("interaction/requested".equals(event.type())) {
             var call =
                     JsonUtils.getJsonCodec()
                             .convertValue(event.data().get("call"), ToolUseBlock.class);
             var tool = durableTools.get(call.getName());
-            if (tool != null) {
-                var data = new LinkedHashMap<>(event.data());
-                data.put("phaseBinding", tool.binding());
+            var data = new LinkedHashMap<>(event.data());
+            if (tool != null) data.put("phaseBinding", tool.binding());
+            else if ("external_execution".equals(data.get("kind"))
+                    && !executors.containsKey(call.getName())) {
+                var prior = interactionRequests.get(call.getId());
+                if (prior != null
+                        && ("confirmation".equals(prior.data().get("kind"))
+                                || prior.eventId().equals(event.eventId())
+                                        && prior.data().containsKey("resultInteractionId")))
+                    data.put(
+                            "resultInteractionId",
+                            DurableJson.hash(
+                                    List.of(event.turnId(), call.getId(), "external_execution")));
+            }
+            if (tool != null || data.containsKey("resultInteractionId")) {
                 return new JournalEvent(
                         event.schemaVersion(),
                         event.eventId(),
@@ -573,13 +599,24 @@ final class BackendThreadJournal implements ThreadJournal {
             if ("interaction/requested".equals(event.type())
                     || "interaction/resolved".equals(event.type())) {
                 String requestId = String.valueOf(data.get("requestId"));
+                boolean requested = "interaction/requested".equals(event.type());
+                var original = interactionRequests.get(requestId);
+                var request =
+                        !requested
+                                        && original != null
+                                        && data.get("kind").equals(original.data().get("kind"))
+                                ? original.data()
+                                : data;
                 var view = new LinkedHashMap<String, Object>();
-                view.put("id", DurableJson.hash(List.of(context.lease().turnId(), requestId)));
+                view.put(
+                        "id",
+                        request.get("resultInteractionId") instanceof String resultId
+                                ? resultId
+                                : DurableJson.hash(List.of(context.lease().turnId(), requestId)));
                 view.put("requestId", requestId);
                 view.put("turnId", context.lease().turnId());
-                view.put("key", Interaction.signalKey(requestId));
+                view.put("key", interactionSignalKey(request));
                 view.put("kind", String.valueOf(data.get("kind")));
-                boolean requested = "interaction/requested".equals(event.type());
                 view.put(
                         "status",
                         requested
@@ -691,6 +728,7 @@ final class BackendThreadJournal implements ThreadJournal {
                         stepChanges));
         unappliedToolCalls.removeAll(appliedCalls.keySet());
         for (var tool : tools) unappliedToolCalls.add(tool.callId());
+        events.forEach(this::rememberInteraction);
         cached.withArray("events").addAll(nativeEntries);
         cached.put("lastCommit", batchId);
         cached.withObject("/receipts")

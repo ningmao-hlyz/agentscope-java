@@ -244,6 +244,14 @@ var backend = PostgresBackend.builder()
 
 排空超时返回 `false`。SSE Worker 在关闭前仍会补送结果，包括处于退避期的 POST。可以再次调用 `drain` 等待，已排空的实例不能重新 `start`。如果必须下线，保留账本和工作区，让替换实例接手。排空只等待本地执行器调用和结果确认，外部异步作业可能仍在运行。
 
+### 升级 Java 交互处理
+
+旧会话可能保存带有 `interaction:` 字面前缀的待答投影。补充平面字符可使等待键超过 256 个 UTF-16 单元，同时仍符合 JSON 的 256 码点上限。升级后可向原公开 interaction ID 应答。运行时会使用有界的内部等待键。已进入终态的 Turn 保持原终态。
+
+启用长 ID 或审批后的人工工具回填前，先排空旧版 Java Brain 和 API/backend 副本。旧版 adapter 可能为同一个 provider call 计算出不同的等待键。旧版 backend 也可能在用长应答 requestId 生成事件 ID 时失败。审批通过后用当前 `external_execution` 的 interaction ID 回填工具输出。两个阶段保留同一个 provider call ID。
+
+降级前先在新版副本上完成受影响的 Turn，或恢复一致的升级前备份。排空后仍可能有 Turn 在等待应答。把存储交回旧二进制前应检查待答交互。
+
 ### 观察调度状态
 
 | 现象 | 优先检查 |

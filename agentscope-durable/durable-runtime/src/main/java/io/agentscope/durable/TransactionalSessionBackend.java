@@ -786,11 +786,11 @@ public final class TransactionalSessionBackend implements SessionBackend {
                         .filter(view -> !view.path("automatic").asBoolean())
                         .toList();
         if (waiting.stream()
-                .noneMatch(view -> turn.waiting.key().equals(view.path("key").asText())))
+                .noneMatch(view -> turn.waiting.key().equals(Interaction.effectiveSignalKey(view))))
             return List.of();
         var answered = answeredKeys(turn);
         return waiting.stream()
-                .filter(view -> !answered.contains(view.required("key").asText()))
+                .filter(view -> !answered.contains(Interaction.effectiveSignalKey(view)))
                 .map(
                         view ->
                                 new TurnBlocker(
@@ -1272,7 +1272,8 @@ public final class TransactionalSessionBackend implements SessionBackend {
                                                             && MANUAL_INTERACTIONS.contains(
                                                                     v.path("kind").asText())
                                                             && !answered.contains(
-                                                                    v.required("key").asText())))
+                                                                    Interaction.effectiveSignalKey(
+                                                                            v))))
                             .map(v -> DurableJson.convert(v, Interaction.class))
                             .toList();
                 });
@@ -1371,7 +1372,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
                                 var value = command.value();
                                 boolean structuredTool = ToolResponse.matches(value);
                                 if (structuredTool) DurableProtocol.validate("toolResponse", value);
-                                String waitKey = interaction.path("key").asText();
+                                String waitKey = Interaction.effectiveSignalKey(interaction);
                                 if (turn.signals.values().stream()
                                         .anyMatch(
                                                 v ->
@@ -2500,7 +2501,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
                                     s,
                                     r,
                                     new EventInput(
-                                            "signal-applied:" + r.id + ":" + id,
+                                            signalEventId("signal-applied", r.id, id),
                                             "signal.applied",
                                             DurableJson.value(
                                                     Map.of(
@@ -4348,6 +4349,13 @@ public final class TransactionalSessionBackend implements SessionBackend {
         inputMessage(state, turn, requestId, kind, input);
     }
 
+    private static String signalEventId(String kind, String turnId, String signalId) {
+        String literal = kind + ":" + turnId + ":" + signalId;
+        return literal.length() <= DurableJson.MAX_TEXT_LENGTH
+                ? literal
+                : kind + "-ref:" + DurableJson.hash(List.of(turnId, signalId));
+    }
+
     private static void acceptSignal(State s, TurnData r, Signal signal) {
         Signal old = r.signals.get(signal.id());
         if (old != null) {
@@ -4371,7 +4379,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
                 s,
                 r,
                 new EventInput(
-                        "signal:" + r.id + ":" + signal.id(),
+                        signalEventId("signal", r.id, signal.id()),
                         "signal.accepted",
                         DurableJson.value(
                                 Map.of(
@@ -4447,7 +4455,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
                 s,
                 turn,
                 new EventInput(
-                        "withdraw:" + turnId + ":" + signalId,
+                        signalEventId("withdraw", turnId, signalId),
                         "signal.withdrawn",
                         DurableJson.value(
                                 Map.of(
@@ -4509,7 +4517,8 @@ public final class TransactionalSessionBackend implements SessionBackend {
             for (String id : turn.pendingInteractions) {
                 var interaction = s.interactions.get(id);
                 if (!interaction.path("automatic").asBoolean()) {
-                    var condition = new WaitCondition(interaction.path("key").asText(), 0);
+                    var condition =
+                            new WaitCondition(Interaction.effectiveSignalKey(interaction), 0);
                     if (!waitSatisfied(turn, condition, now)) {
                         turn.waiting = condition;
                         break;
