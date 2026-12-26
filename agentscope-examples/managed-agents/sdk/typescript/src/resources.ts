@@ -78,6 +78,12 @@ interface WorkspaceSubagent {
   revision: string;
 }
 
+function checkSubagentDraft(draft: WorkspaceSubagent) {
+  if (typeof draft?.name !== "string" || typeof draft.markdown !== "string" ||
+      typeof draft.revision !== "string" || !draft.revision.trim())
+    throw new Fault("PROTOCOL", "Missing subagent Markdown or revision. Reload before editing.");
+}
+
 type ChildRevision = { expectedRevision: string };
 type ChildWrite = { createOnly: true; expectedRevision?: never } | ChildRevision;
 
@@ -207,15 +213,15 @@ export class ManagedWorkspace {
   }
   async subagentDrafts() {
     const drafts = await this.client.call<WorkspaceSubagent[]>(this.base + "/subagents");
-    if (!Array.isArray(drafts) || drafts.some((s) =>
-      typeof s?.name !== "string" || typeof s.markdown !== "string" ||
-      typeof s.revision !== "string" || !s.revision.trim()
-    )) throw new Fault("PROTOCOL", "Missing subagent Markdown or revision. Reload before editing.");
+    if (!Array.isArray(drafts)) throw new Fault("PROTOCOL", "Expected a list of subagent drafts");
+    drafts.forEach(checkSubagentDraft);
     return drafts;
   }
   subagent(name: string) {
     return this.read(this.workerPath(name));
   }
+  putSubagent(name: string, markdown: string, condition: ChildWrite): Promise<WorkspaceSubagent & { path: string }>;
+  putSubagent(name: string, markdown: string, condition?: ChildWrite): Promise<{ path: string }>;
   putSubagent(name: string, markdown: string, condition?: ChildWrite) {
     if (condition === undefined) return this.write(this.workerPath(name), markdown);
     const precondition = "createOnly" in condition && condition.createOnly === true
@@ -228,7 +234,10 @@ export class ManagedWorkspace {
       undefined,
       undefined,
       "PUT",
-    ).then((draft) => ({ ...draft, path }));
+    ).then((draft) => {
+      checkSubagentDraft(draft);
+      return { ...draft, path };
+    });
   }
   removeSubagent(name: string, condition?: ChildRevision) {
     if (condition === undefined) return this.remove(this.workerPath(name));

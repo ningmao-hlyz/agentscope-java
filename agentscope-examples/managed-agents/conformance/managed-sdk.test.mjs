@@ -340,7 +340,13 @@ test("workspace child files use raw Markdown and the opened child revision", asy
   for (const draft of [{ markdown }, { revision: "r1" }]) {
     fetch.mock.mockImplementation(async () => Response.json([{ name: "review", ...draft }]));
     await assert.rejects(w.subagentDrafts(), (err) => err.code === "PROTOCOL");
+    fetch.mock.mockImplementation(async () => Response.json({ name: "review", ...draft }));
+    await assert.rejects(w.putSubagent("review", markdown, { createOnly: true }), (err) => err.code === "PROTOCOL");
   }
+  fetch.mock.mockImplementation(async () => Response.json(child));
+  assert.deepEqual(await w.putSubagent("review", markdown, { createOnly: true }), {
+    ...child, path: "subagents/review.md",
+  });
 });
 
 test("unversioned SDK callers can still upsert and delete a child or replace tools", async (t) => {
