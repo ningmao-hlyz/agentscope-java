@@ -268,6 +268,51 @@ class ManagedDefinitionsTest {
     }
 
     @Test
+    void discoveredBindingsRespectTheMcpToolsetSelection() {
+        var client = mock(McpClientWrapper.class);
+        var catalog =
+                List.of("search", "lookup", "export").stream()
+                        .map(
+                                name ->
+                                        DurableJson.convert(
+                                                DurableJson.value(
+                                                        Map.of(
+                                                                "name",
+                                                                name,
+                                                                "inputSchema",
+                                                                Map.of("type", "object"))),
+                                                McpSchema.Tool.class))
+                        .toList();
+        when(client.listTools()).thenReturn(Mono.just(catalog));
+        try (var pool = new McpConnections(2, Duration.ofMinutes(1), config -> client);
+                var clients = new ManagedMcpClients(pool)) {
+            var definitions = new ManagedDefinitions(definitions().models, clients);
+            var input = resolved();
+            var snapshot = input.withObject("/agentSnapshot");
+            snapshot.set(
+                    "mcpServers",
+                    DurableJson.parse(
+                            """
+                            [{"name":"remote","url":"https://fixture.example/mcp","enableTools":["search","lookup"]}]
+                            """));
+            snapshot.set(
+                    "tools",
+                    DurableJson.parse(
+                            """
+                            [{"type":"mcp_toolset","mcpServerName":"remote","defaultConfig":{"enabled":false},
+                              "configs":[{"name":"search","enabled":true},{"name":"export","enabled":true}]}]
+                            """));
+            var bindings = definitions.freeze("tenant", "namespace", "id", input).bindings();
+            assertEquals(
+                    List.of("remote__search"),
+                    bindings.stream()
+                            .map(b -> b.name())
+                            .filter(n -> n.startsWith("remote__"))
+                            .toList());
+        }
+    }
+
+    @Test
     void resourcesAndMemoryTargetsAreFrozenAndCannotEscapeTheWorkspace() {
         var input = resolved();
         input.set(

@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -101,6 +102,43 @@ class WorkspaceNamespaceSnapshotTest {
                         return null;
                     });
             verify(objects, times(1)).read(any());
+        }
+    }
+
+    @Test
+    void finalizationReadsAndReplaysOnlyTheNamespacesItsHooksUse() {
+        var records = JdbcRecordStore.sqlite(directory.resolve("finalize.db"));
+        var objects = mock(ObjectStore.class, delegatesTo(new RecordObjectStore(records)));
+        try (var backend = new TransactionalSessionBackend(records, objects)) {
+            var context = start(backend);
+            var store = new DurableWorkspaceStore(context);
+            store.put(List.of("uploads"), "large", Map.of("content", BODY));
+            store.put(WORKSPACE, "note", Map.of("text", "before"));
+            var base = context.resourceSnapshot(null, WORKSPACE).version();
+            var files = new RemoteFilesystem(store, WORKSPACE);
+            doThrow(new DurableException(DurableException.Code.UNAVAILABLE, "object offline"))
+                    .when(objects)
+                    .read(any());
+
+            for (int attempt = 0; attempt < 2; attempt++) {
+                store.beginFinalization(base);
+                var before = files.readSnapshot(() -> store.get(WORKSPACE, "note"));
+                assertEquals("before", before.value().get("text"));
+                long version =
+                        store.putIfVersion(
+                                "finish",
+                                WORKSPACE,
+                                "note",
+                                Map.of("text", "after"),
+                                before.version());
+                assertTrue(version > before.version());
+                assertEquals(
+                        version, files.readSnapshot(() -> store.get(WORKSPACE, "note")).version());
+                store.endFinalization();
+            }
+            assertEquals(
+                    base.position() + 1,
+                    context.resourceSnapshot(null, WORKSPACE).version().position());
         }
     }
 

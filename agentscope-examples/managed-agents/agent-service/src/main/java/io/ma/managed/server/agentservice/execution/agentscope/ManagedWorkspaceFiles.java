@@ -54,11 +54,14 @@ public final class ManagedWorkspaceFiles implements AgentTool {
     private final ManagedWorkspaceFileDefinition definition;
     private final DurableWorkspaceStore workspace;
     private final ThreadKey thread;
+    private final Runnable authorize;
 
     private ManagedWorkspaceFiles(
             ManagedWorkspaceFileDefinition definition,
             DurableWorkspaceStore workspace,
-            ThreadKey thread) {
+            ThreadKey thread,
+            Runnable authorize) {
+        this.authorize = Objects.requireNonNull(authorize);
         this.definition = definition;
         this.workspace = Objects.requireNonNull(workspace);
         this.thread = Objects.requireNonNull(thread);
@@ -81,9 +84,18 @@ public final class ManagedWorkspaceFiles implements AgentTool {
 
     public static void register(
             Toolkit toolkit, String name, DurableWorkspaceStore workspace, ThreadKey thread) {
+        register(toolkit, name, workspace, thread, () -> {});
+    }
+
+    static void register(
+            Toolkit toolkit,
+            String name,
+            DurableWorkspaceStore workspace,
+            ThreadKey thread,
+            Runnable authorize) {
         toolkit.registerAgentTool(
                 new ManagedWorkspaceFiles(
-                        ManagedWorkspaceFileDefinition.named(name), workspace, thread));
+                        ManagedWorkspaceFileDefinition.named(name), workspace, thread, authorize));
     }
 
     @Override
@@ -116,6 +128,7 @@ public final class ManagedWorkspaceFiles implements AgentTool {
     public Mono<ToolResultBlock> callAsync(ToolCallParam param) {
         return Mono.fromCallable(
                         () -> {
+                            authorize.run();
                             var args = param.getInput();
                             if (!definition.properties().keySet().containsAll(args.keySet()))
                                 throw new InvalidArgument("Unexpected workspace file argument");
@@ -219,7 +232,9 @@ public final class ManagedWorkspaceFiles implements AgentTool {
         for (String part : path.split("/", -1)) {
             if (part.isEmpty() || part.equals(".") || part.equals(".."))
                 throw new InvalidArgument("path components cannot be empty, . or ..");
-            if (!part.equals(part.strip()))
+            if (!part.equals(part.strip())
+                    || Character.isSpaceChar(part.codePointAt(0))
+                    || Character.isSpaceChar(part.codePointBefore(part.length())))
                 throw new InvalidArgument("path components cannot start or end with whitespace");
         }
         return path;

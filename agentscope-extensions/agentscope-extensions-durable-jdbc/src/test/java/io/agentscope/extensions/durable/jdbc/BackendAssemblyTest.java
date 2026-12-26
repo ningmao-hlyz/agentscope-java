@@ -215,6 +215,15 @@ class BackendAssemblyTest {
         assertTrue(position > 0);
 
         assertEquals(position, resources.resource(lease, write).required("position").asLong());
+        var stale =
+                new SessionResources.Request(
+                        "create-only", Operation.CAS, namespace, "note", value, 0, 0, 0);
+        assertEquals(0, resources.resource(lease, stale).required("position").asLong());
+        resources.resource(
+                lease,
+                new SessionResources.Request(
+                        "delete", Operation.DELETE, namespace, "note", null, 0, 0, 0));
+        assertEquals(0, resources.resource(lease, stale).required("position").asLong());
         var changed =
                 new SessionResources.Request(
                         "cas", Operation.CAS, namespace, "note", value, 1, 0, 0);
@@ -229,6 +238,50 @@ class BackendAssemblyTest {
                         .code());
         verify(objects).put(anyString(), any());
         verifyNoMoreInteractions(objects);
+    }
+
+    @Test
+    void largeCasRechecksTheVersionAfterUploadingOutsideTheTransaction() {
+        var storage = backend.localStorage().orElseThrow();
+        var thread = new ThreadKey(session, "main");
+        backend.submit(thread, "input", DurableJson.value("hello"));
+        var lease = backend.claim(thread, "owner", Duration.ofMinutes(1)).orElseThrow();
+        var ns = List.of("workspace");
+        var winner =
+                new SessionResources.Request(
+                        "winner",
+                        Operation.CAS,
+                        ns,
+                        "note",
+                        DurableJson.value(Map.of("content", "winner")),
+                        0,
+                        0,
+                        0);
+        var objects = mock(ObjectStore.class);
+        when(objects.put(anyString(), any()))
+                .thenAnswer(
+                        call -> {
+                            assertTrue(
+                                    backend.resource(lease, winner).required("position").asLong()
+                                            > 0);
+                            return storage.objects().put(call.getArgument(0), call.getArgument(1));
+                        });
+        var resources = new TransactionalSessionBackend(storage.records(), objects);
+        var competing =
+                new SessionResources.Request(
+                        "large",
+                        Operation.CAS,
+                        ns,
+                        "note",
+                        DurableJson.value(Map.of("content", "x".repeat(32 * 1024))),
+                        0,
+                        0,
+                        0);
+
+        assertEquals(0, resources.resource(lease, competing).required("position").asLong());
+        assertEquals(0, resources.resource(lease, competing).required("position").asLong());
+        assertEquals(winner.value(), backend.resourceSnapshot(lease, null).values().get(0).value());
+        verify(objects).put(anyString(), any());
     }
 
     @Test

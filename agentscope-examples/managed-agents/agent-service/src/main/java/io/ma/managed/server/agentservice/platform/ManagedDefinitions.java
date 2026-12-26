@@ -88,7 +88,7 @@ public final class ManagedDefinitions {
                     "Managed Durable supports cloud and local environments");
         var model = models.resolve(modelCatalog, tenant, namespace, spec.model());
         var tools = new LinkedHashMap<String, ManagedProfile.Tool>();
-        var settings = AgentSpecCodec.managedToolsConfig(spec.tools(), spec.mcpServers());
+        var settings = AgentSpecCodec.toToolsConfig(spec.tools(), spec.mcpServers());
         var policies = AgentSpecCodec.toPermissionPolicyMap(spec.tools());
         String fallback = AgentSpecCodec.defaultAgentPermissionPolicy(spec.tools());
         // Ordinary session files require an explicit grant, independently of sandbox defaults.
@@ -171,11 +171,13 @@ public final class ManagedDefinitions {
                     for (var remote : catalog) {
                         if (controls.contains(remote.name())) continue;
                         String name = serverSpec.name() + "__" + remote.name();
-                        if (serverSpec.disableTools() != null
-                                && serverSpec.disableTools().contains(remote.name())) continue;
-                        if (serverSpec.enableTools() != null
-                                && !serverSpec.enableTools().isEmpty()
-                                && !serverSpec.enableTools().contains(remote.name())) continue;
+                        var selection = settings.getMcpServers().get(serverSpec.name());
+                        if (selection.getDisableTools() != null
+                                && selection.getDisableTools().contains(remote.name())) continue;
+                        var included = selection.getEnableTools();
+                        if (included == null || included.isEmpty()
+                                ? !selection.isDefaultToolsEnabled()
+                                : !included.contains(remote.name())) continue;
                         var binding =
                                 McpExecutor.binding(
                                         name, "discovery", "platform", server, remote, catalog);
