@@ -37,6 +37,41 @@ func freezeManagedWorkspaceChildren(resolved gin.H) error {
 	}
 	files, _ := parent["definitionFiles"].(map[string]any)
 	children := map[string]any{}
+	// Build the child template once. Published snapshots can carry the same
+	// sibling markdown in both files and definitionFiles, in addition to the
+	// top-level projection. Copying those per child would grow quadratically.
+	common := map[string]any{}
+	for filename, value := range files {
+		if !strings.HasPrefix(filename, "subagents/") {
+			common[filename] = value
+		}
+	}
+	count := len(files) - len(common)
+	if count > 64 {
+		return fmt.Errorf("at most 64 child definitions are allowed")
+	}
+	if count == 0 {
+		resolved["childAgents"] = children
+		return nil
+	}
+	parent["definitionFiles"] = common
+	delete(parent, "childAgents")
+	snapshot, ok := parent["agentSnapshot"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("missing child parent snapshot")
+	}
+	for _, key := range []string{"files", "definitionFiles"} {
+		nested, _ := snapshot[key].(map[string]any)
+		for name := range nested {
+			if strings.HasPrefix(name, "subagents/") {
+				delete(nested, name)
+			}
+		}
+	}
+	raw, err = json.Marshal(parent)
+	if err != nil {
+		return err
+	}
 	namePattern := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 	for filename, value := range files {
 		if !strings.HasPrefix(filename, "subagents/") {
@@ -89,15 +124,7 @@ func freezeManagedWorkspaceChildren(resolved gin.H) error {
 		}
 		var child map[string]any
 		_ = json.Unmarshal(raw, &child)
-		childFiles := map[string]any{}
-		for key, value := range files {
-			if !strings.HasPrefix(key, "subagents/") {
-				childFiles[key] = value
-			}
-		}
-		child["definitionFiles"] = childFiles
 		child["workspaceMode"] = mode
-		delete(child, "childAgents")
 		spec := child["agentSnapshot"].(map[string]any)
 		spec["name"], spec["description"], spec["system"] = name, config.Description, strings.TrimSpace(parts[1])
 		if config.Model != "" {
@@ -117,9 +144,6 @@ func freezeManagedWorkspaceChildren(resolved gin.H) error {
 		}
 		normalizeWorkspaceFileTools(spec, grants)
 		children[name] = child
-	}
-	if len(children) > 64 {
-		return fmt.Errorf("at most 64 child definitions are allowed")
 	}
 	resolved["childAgents"] = children
 	return nil
