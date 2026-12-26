@@ -507,12 +507,7 @@ public interface SessionBackend extends AutoCloseable {
     default SessionResources.Snapshot resourceSnapshot(
             Lease lease, SessionResources.Version version, List<String> namespace) {
         var scope = List.copyOf(namespace);
-        var snapshot = resourceSnapshot(lease, version);
-        return new SessionResources.Snapshot(
-                snapshot.version(),
-                snapshot.values().stream()
-                        .filter(value -> scope.equals(value.namespace()))
-                        .toList());
+        return resourceSnapshot(lease, version).inNamespace(scope);
     }
 
     List<SessionResources.Value> checkpointResources(ThreadKey session, long position);

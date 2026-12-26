@@ -47,6 +47,13 @@ public final class SessionResources {
             if (version == null) throw new IllegalArgumentException("Resource version is required");
             values = List.copyOf(values);
         }
+
+        public Snapshot inNamespace(List<String> namespace) {
+            var scope = List.copyOf(namespace);
+            return new Snapshot(
+                    version,
+                    values.stream().filter(value -> scope.equals(value.namespace())).toList());
+        }
     }
 
     /** Zero means an unsuccessful CAS. Other mutations return their committed position. */
