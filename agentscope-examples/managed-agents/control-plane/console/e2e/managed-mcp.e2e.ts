@@ -301,7 +301,7 @@ test('workspace toggles reflect every configured builtin group and keep its name
   await page.goto('/managed/workspaces/review?tab=tools');
   const toggle = page.getByRole('checkbox', { name: /workspace_read_file/ });
   await expect(toggle).toBeChecked();
-  await toggle.uncheck();
+  await toggle.click();
   await expect.poll(() => state.definition.tools).toEqual([first, { ...second, configs: [{ ...read, enabled: false }] }]);
   await expect(toggle).not.toBeChecked();
   expect(state.attempts).toEqual([2]);
