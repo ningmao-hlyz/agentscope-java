@@ -92,24 +92,16 @@ public final class ManagedProfileStore {
                                 tx.scope(primaryThread(profile.session().key()).storageKey());
                         execution.put(POLICY, policy);
                         var permissions = new LinkedHashMap<String, Object>();
-                        profile.tools()
-                                .forEach(
-                                        (name, tool) ->
-                                                permissions.put(
-                                                        name,
-                                                        Map.of(
-                                                                "kind",
-                                                                tool.kind().name(),
-                                                                "permission",
-                                                                tool.permission().name(),
-                                                                "route",
-                                                                tool.route(),
-                                                                "binding",
-                                                                tool.binding(
-                                                                                profile.binding()
-                                                                                        .definitionVersion(),
-                                                                                tool.route())
-                                                                        .digest())));
+                        for (var binding : profile.bindings()) {
+                            var tool = profile.tools().get(binding.name());
+                            permissions.put(
+                                    binding.name(),
+                                    Map.of(
+                                            "kind", tool.kind().name(),
+                                            "permission", tool.permission().name(),
+                                            "route", binding.executor(),
+                                            "binding", binding.digest()));
+                        }
                         execution.put(TOOLS, DurableJson.value(permissions));
                     }
                     return null;
