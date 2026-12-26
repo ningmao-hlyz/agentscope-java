@@ -586,6 +586,34 @@ public final class HttpSessionBackend implements SessionBackend {
     }
 
     @Override
+    public SessionResources.Snapshot resourceSnapshot(
+            Lease lease, SessionResources.Version version, List<String> namespace) {
+        var scope = List.copyOf(namespace);
+        SessionResources.Snapshot snapshot;
+        try {
+            snapshot =
+                    as(
+                            call(
+                                    "resourceSnapshot",
+                                    "lease",
+                                    lease,
+                                    "version",
+                                    version,
+                                    "namespace",
+                                    scope),
+                            SessionResources.Snapshot.class);
+        } catch (DurableException error) {
+            // A strict durable.v1 server can reject the optional selection before dispatch.
+            if (error.code() != DurableException.Code.INVALID
+                    || !"Value does not conform to Durable backendRequest"
+                            .equals(error.getMessage())) throw error;
+            snapshot = resourceSnapshot(lease, version);
+        }
+        // Servers that ignore the selection return a full view at this same version.
+        return snapshot.inNamespace(scope);
+    }
+
+    @Override
     public List<SessionResources.Value> checkpointResources(ThreadKey session, long position) {
         return Arrays.asList(
                 as(

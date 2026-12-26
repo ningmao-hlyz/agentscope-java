@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -43,8 +44,7 @@ public final class DurableWorkspaceStore implements BaseStore {
     private final Runnable beforeMutation;
     private final ThreadLocal<Function<List<String>, ReadView>> reads = new ThreadLocal<>();
     private volatile SessionResources.Version currentVersion;
-    private SessionResources.Version finalizationVersion;
-    private ReadView finalization;
+    private volatile Function<List<String>, ReadView> finalization;
 
     private record Key(List<String> namespace, String name) {}
 
@@ -162,22 +162,29 @@ public final class DurableWorkspaceStore implements BaseStore {
     }
 
     private <T> T readSnapshot(Supplier<T> read, boolean byNamespace) {
-        if (reads.get() != null || finalizationView() != null) return read.get();
-        var pinned = log == null ? null : log.workspaceVersion();
-        var version = pinned == null ? currentVersion : pinned;
-        if (byNamespace) {
-            // Runtime contexts and nested filesystems can select different namespaces in one read.
-            var views = new HashMap<List<String>, ReadView>();
-            reads.set(ns -> views.computeIfAbsent(List.copyOf(ns), key -> loadView(version, key)));
-        } else {
-            var full = loadView(version, null);
-            reads.set(ns -> full);
+        if (reads.get() != null) return read.get();
+        var snapshot = finalization;
+        if (snapshot == null) {
+            var pinned = log == null ? null : log.workspaceVersion();
+            var version = pinned == null ? currentVersion : pinned;
+            if (byNamespace) snapshot = namespaceViews(version);
+            else {
+                var full = loadView(version, null);
+                snapshot = ns -> full;
+            }
         }
+        reads.set(snapshot);
         try {
             return read.get();
         } finally {
             reads.remove();
         }
+    }
+
+    private Function<List<String>, ReadView> namespaceViews(SessionResources.Version version) {
+        // Finalization hooks may share this pinned view across worker threads.
+        var views = new ConcurrentHashMap<List<String>, ReadView>();
+        return ns -> views.computeIfAbsent(List.copyOf(ns), key -> loadView(version, key));
     }
 
     private ReadView loadView(SessionResources.Version version, List<String> namespace) {
@@ -189,31 +196,27 @@ public final class DurableWorkspaceStore implements BaseStore {
         }
     }
 
-    synchronized SessionResources.Version beginFinalization(SessionResources.Version version) {
-        finalizationVersion = version == null ? currentVersion : version;
-        return finalizationVersion;
+    SessionResources.Version beginFinalization(SessionResources.Version version) {
+        var base = version == null ? currentVersion : version;
+        finalization = namespaceViews(base);
+        return base;
     }
 
-    synchronized void endFinalization() {
-        finalizationVersion = null;
+    void endFinalization() {
         finalization = null;
     }
 
     private ReadView view(List<String> namespace) {
         var snapshot = reads.get();
-        return snapshot == null ? finalizationView() : snapshot.apply(namespace);
+        if (snapshot == null) snapshot = finalization;
+        return snapshot == null ? null : snapshot.apply(namespace);
     }
 
-    private synchronized ReadView finalizationView() {
-        if (finalization == null && finalizationVersion != null)
-            finalization = new ReadView(context.resourceSnapshot(finalizationVersion));
-        return finalization;
-    }
-
-    private synchronized void observeMutation(
-            List<String> namespace, String key, JsonNode data, long position) {
-        if (position > currentVersion.position())
-            currentVersion = new SessionResources.Version(currentVersion.branch(), position);
+    private void observeMutation(List<String> namespace, String key, JsonNode data, long position) {
+        synchronized (this) {
+            if (position > currentVersion.position())
+                currentVersion = new SessionResources.Version(currentVersion.branch(), position);
+        }
         var view = view(namespace);
         if (view != null) view.apply(namespace, key, data, position);
     }
