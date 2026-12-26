@@ -201,6 +201,10 @@ public final class TransactionalSessionBackend implements SessionBackend {
     }
 
     private JsonNode storeContent(SessionKey session, JsonNode value, boolean journalEntry) {
+        return storeContent(session, value, externalContentBytes(value, journalEntry));
+    }
+
+    private byte[] externalContentBytes(JsonNode value, boolean journalEntry) {
         byte[] bytes = DurableJson.value(value).toString().getBytes(StandardCharsets.UTF_8);
         if (bytes.length > ObjectStore.MAX_BYTES)
             throw error(DurableException.Code.INVALID, "Stored content exceeds object limit");
@@ -208,9 +212,15 @@ public final class TransactionalSessionBackend implements SessionBackend {
         return !(objects instanceof RecordObjectStore)
                         && (bytes.length > 16384
                                 || journalEntry && externallyStoredHandoffChunk(value))
-                ? DurableJson.value(
-                        new StoredContent(null, objects.put(objectScope(session), bytes)))
-                : DurableJson.value(new StoredContent(DurableJson.copy(value), null));
+                ? bytes
+                : null;
+    }
+
+    private JsonNode storeContent(SessionKey session, JsonNode value, byte[] externalBytes) {
+        return externalBytes == null
+                ? DurableJson.value(new StoredContent(DurableJson.copy(value), null))
+                : DurableJson.value(
+                        new StoredContent(null, objects.put(objectScope(session), externalBytes)));
     }
 
     private boolean externallyStoredHandoffChunk(JsonNode value) {
@@ -4047,6 +4057,16 @@ public final class TransactionalSessionBackend implements SessionBackend {
 
     private record ResourceReceipt(String digest, JsonNode result) {}
 
+    private static JsonNode resourceReceipt(
+            State state, Lease lease, long now, String receiptKey, String digest) {
+        owned(state, lease, now);
+        var prior = state.threadTx.get(receiptKey);
+        if (prior == null) return null;
+        var receipt = DurableJson.convert(prior, ResourceReceipt.class);
+        equal(receipt.digest(), digest, "Resource operation identity changed");
+        return receipt.result();
+    }
+
     private static String resourceKey(List<String> namespace, String key) {
         return resourcePrefix(namespace) + DurableJson.hash(key);
     }
@@ -4102,25 +4122,30 @@ public final class TransactionalSessionBackend implements SessionBackend {
             return DurableJson.value(values);
         }
         String digest = DurableJson.hash(request);
-        var content =
-                request.operation() == SessionResources.Operation.DELETE
-                        ? DurableJson.value(null)
-                        : storeContent(lease.session(), request.value());
+        String receiptKey =
+                "resource-receipt:"
+                        + DurableJson.hash(List.of(lease.turnId(), request.requestId()));
+        JsonNode content;
+        if (request.operation() == SessionResources.Operation.DELETE) {
+            content = DurableJson.value(null);
+        } else {
+            var externalBytes = externalContentBytes(request.value(), false);
+            if (externalBytes != null) {
+                var prior =
+                        inspect(
+                                lease.thread(),
+                                (s, now) -> resourceReceipt(s, lease, now, receiptKey, digest));
+                if (prior != null) return prior;
+            }
+            content = storeContent(lease.session(), request.value(), externalBytes);
+        }
         return change(
                 lease.thread(),
                 (s, now) -> {
-                    owned(s, lease, now);
+                    // Ownership and the receipt may have changed during the upload.
+                    var prior = resourceReceipt(s, lease, now, receiptKey, digest);
                     s.scheduleUnchanged = true;
-                    String receiptKey =
-                            "resource-receipt:"
-                                    + DurableJson.hash(
-                                            List.of(lease.turnId(), request.requestId()));
-                    var prior = s.threadTx.get(receiptKey);
-                    if (prior != null) {
-                        var receipt = DurableJson.convert(prior, ResourceReceipt.class);
-                        equal(receipt.digest(), digest, "Resource operation identity changed");
-                        return receipt.result();
-                    }
+                    if (prior != null) return prior;
                     String key = resourceKey(request.namespace(), request.key());
                     var value = s.threadTx.get(key);
                     long position = 0;

@@ -21,7 +21,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import io.agentscope.durable.DurableException;
@@ -33,8 +37,11 @@ import io.agentscope.durable.DurableTypes.ThreadBinding;
 import io.agentscope.durable.DurableTypes.ThreadKey;
 import io.agentscope.durable.EventStreamOptions;
 import io.agentscope.durable.SessionBackend;
+import io.agentscope.durable.SessionResources;
+import io.agentscope.durable.SessionResources.Operation;
 import io.agentscope.durable.SessionStreamEvent.Committed;
 import io.agentscope.durable.SessionStreamEvent.SnapshotReset;
+import io.agentscope.durable.TransactionalSessionBackend;
 import io.agentscope.durable.Wakeups;
 import io.agentscope.durable.store.ObjectStore;
 import io.agentscope.durable.store.ObjectStore.Reference;
@@ -44,6 +51,7 @@ import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -185,6 +193,42 @@ class BackendAssemblyTest {
                 assertArrayEquals(databaseContent, reopened.readObject(session, databaseReference));
             }
         }
+    }
+
+    @Test
+    void largeCasReplaysItsReceiptWhileObjectStorageIsUnavailable() {
+        var storage = backend.localStorage().orElseThrow();
+        var objects = mock(ObjectStore.class);
+        when(objects.put(anyString(), any()))
+                .thenAnswer(call -> storage.objects().put(call.getArgument(0), call.getArgument(1)))
+                .thenThrow(new DurableException(DurableException.Code.UNAVAILABLE, "offline"));
+        var resources = new TransactionalSessionBackend(storage.records(), objects);
+        var thread = new ThreadKey(session, "main");
+        backend.submit(thread, "input", DurableJson.value("hello"));
+        var lease = backend.claim(thread, "owner", Duration.ofMinutes(1)).orElseThrow();
+        var value = DurableJson.value(Map.of("content", "x".repeat(32 * 1024)));
+        var namespace = List.of("workspace");
+        var write =
+                new SessionResources.Request(
+                        "cas", Operation.CAS, namespace, "note", value, 0, 0, 0);
+        long position = resources.resource(lease, write).required("position").asLong();
+        assertTrue(position > 0);
+
+        assertEquals(position, resources.resource(lease, write).required("position").asLong());
+        var changed =
+                new SessionResources.Request(
+                        "cas", Operation.CAS, namespace, "note", value, 1, 0, 0);
+        assertEquals(
+                DurableException.Code.CONFLICT,
+                assertThrows(DurableException.class, () -> resources.resource(lease, changed))
+                        .code());
+        backend.release(lease, Duration.ZERO);
+        assertEquals(
+                DurableException.Code.FENCED,
+                assertThrows(DurableException.class, () -> resources.resource(lease, write))
+                        .code());
+        verify(objects).put(anyString(), any());
+        verifyNoMoreInteractions(objects);
     }
 
     @Test
