@@ -213,6 +213,7 @@ class BackendAssemblyTest {
                         "cas", Operation.CAS, namespace, "note", value, 0, 0, 0);
         long position = resources.resource(lease, write).required("position").asLong();
         assertTrue(position > 0);
+        assertEquals(value, backend.resourceSnapshot(lease, null).values().get(0).value());
 
         assertEquals(position, resources.resource(lease, write).required("position").asLong());
         var stale =
@@ -224,6 +225,8 @@ class BackendAssemblyTest {
                 new SessionResources.Request(
                         "delete", Operation.DELETE, namespace, "note", null, 0, 0, 0));
         assertEquals(0, resources.resource(lease, stale).required("position").asLong());
+        assertEquals(position, resources.resource(lease, write).required("position").asLong());
+        assertTrue(backend.resourceSnapshot(lease, null).values().isEmpty());
         var changed =
                 new SessionResources.Request(
                         "cas", Operation.CAS, namespace, "note", value, 1, 0, 0);
