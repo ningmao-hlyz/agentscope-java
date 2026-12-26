@@ -249,9 +249,9 @@ export async function upsertWorkspaceResourceSubagent(
   return res.json();
 }
 
-export async function deleteWorkspaceResourceSubagent(id: string, name: string): Promise<void> {
+export async function deleteWorkspaceResourceSubagent(id: string, name: string, expectedRevision: string): Promise<void> {
   const res = await fetch(
-    `/api/workspaces/${encodeURIComponent(id)}/subagents/${encodeURIComponent(name)}`,
+    `/api/workspaces/${encodeURIComponent(id)}/subagents/${encodeURIComponent(name)}?expectedRevision=${encodeURIComponent(expectedRevision)}`,
     { method: 'DELETE', headers: authHeaders() },
   );
   if (!res.ok && res.status !== 204) throw await readError(res, 'Failed to delete subagent');

@@ -97,7 +97,11 @@ test('workspace MCP editor persists scoped policies and removes their server bin
 
 test('failed tool load and stale MCP edits require an explicit reload', async ({ page }) => {
   const state = await workspaceFixture(page);
-  await page.route('**/api/workspaces/review/tools', route => route.fulfill({ status: 503 }), { times: 1 });
+  let loadUnavailable = true;
+  await page.route('**/api/workspaces/review/tools', route => {
+    if (loadUnavailable) return route.fulfill({ status: 503 });
+    return route.fallback();
+  });
   await page.goto('/managed/workspaces/review?tab=tools');
   const toggle = page.getByRole('checkbox', { name: /workspace_read_file/ });
   const configure = page.getByRole('button', { name: 'Configure connection' });
@@ -107,6 +111,7 @@ test('failed tool load and stale MCP edits require an explicit reload', async ({
   await expect(page.getByRole('button', { name: 'Add connection' })).toHaveCount(0);
   expect(state.attempts).toEqual([]);
 
+  loadUnavailable = false;
   await page.getByRole('button', { name: 'Reload tools' }).click();
   await configure.click();
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('docs');
@@ -183,22 +188,63 @@ test('subagent edits round-trip omitted and empty grants, and Add never edits a 
   await expect.poll(() => writes.at(-1)?.expectedRevision).toBe('saved');
 });
 
+test('a workspace child clears its legacy path and deletes only the reviewed revision', async ({ page }) => {
+  await workspaceFixture(page);
+  let child = { name: 'legacy', description: 'Review', workspaceMode: 'isolated', workspacePath: 'previous',
+    inlineBody: '', revision: 'r1' };
+  let present = true;
+  const deletions: (string | null)[] = [];
+  await page.route('**/api/workspaces/review/subagents', route => route.fulfill({ json: present ? [child] : [] }));
+  await page.route('**/api/workspaces/review/subagents/legacy*', route => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      expect(body).toMatchObject({ expectedRevision: 'r1', workspacePath: '', inlineBody: '' });
+      child = { ...child, ...body, revision: 'r2' };
+      return route.fulfill({ json: child });
+    }
+    expect(route.request().method()).toBe('DELETE');
+    const expected = new URL(route.request().url()).searchParams.get('expectedRevision');
+    deletions.push(expected);
+    if (expected !== child.revision) return route.fulfill({ status: 409, json: { error: 'Subagent changed' } });
+    present = false;
+    return route.fulfill({ status: 204 });
+  });
+  page.on('dialog', dialog => dialog.accept());
+  await page.goto('/managed/workspaces/review?tab=subagents');
+  await page.getByText('legacy', { exact: true }).click();
+  await page.getByPlaceholder('Leave blank to create a separate workspace automatically').fill('');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+
+  child = { ...child, description: 'Saved by another editor', revision: 'r3' };
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText('Subagent changed', { exact: true })).toBeVisible();
+  expect(deletions).toEqual(['r2']);
+  expect(present).toBe(true);
+  await page.getByRole('button', { name: '← Back' }).click();
+  await expect(page.getByText('Saved by another editor', { exact: true })).toBeVisible();
+  await page.getByText('legacy', { exact: true }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText('No subagents configured yet.', { exact: false })).toBeVisible();
+  expect(deletions).toEqual(['r2', 'r3']);
+});
+
 test('existing workspace with null declarations can be edited after both fields load', async ({ page }) => {
   await workspaceFixture(page);
-  let reads = 0;
+  let incomplete = true;
   let saved: Record<string, unknown> | undefined;
   await page.route('**/api/workspaces/review/tools', route => {
     if (route.request().method() === 'PUT') {
       saved = route.request().postDataJSON();
       return route.fulfill({ json: { ...saved, version: 8 } });
     }
-    reads++;
-    return route.fulfill({ json: reads === 1 ? { version: 7, tools: null } : { version: 7, tools: null, mcpServers: null } });
+    return route.fulfill({ json: incomplete ? { version: 7, tools: null } : { version: 7, tools: null, mcpServers: null } });
   });
   await page.goto('/managed/workspaces/review?tab=tools');
   const toggle = page.getByRole('checkbox', { name: /workspace_read_file/ });
   await expect(page.getByRole('alert')).toContainText('Incomplete workspace tools');
   await expect(toggle).toBeDisabled();
+  incomplete = false;
   await page.getByRole('button', { name: 'Reload tools' }).click();
   await toggle.click();
   await expect(toggle).toBeChecked();
