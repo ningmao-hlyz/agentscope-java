@@ -21,9 +21,9 @@ import io.agentscope.durable.DurableJson;
 import io.agentscope.durable.codec.agentscope.AgentScopeCheckpointCodec;
 import io.agentscope.extensions.durable.mcp.McpExecutor;
 import io.agentscope.extensions.durable.mcp.McpRecovery;
-import io.ma.managed.server.agentservice.execution.agentscope.ManagedWorkspaceFiles;
 import io.ma.managed.server.durable.ManagedMcpClients;
 import io.ma.managed.server.durable.ManagedProfile;
+import io.ma.managed.server.durable.ManagedWorkspaceFileDefinition;
 import io.ma.managed.server.web.catalog.spec.AgentSpecCodec;
 import io.ma.managed.server.web.catalog.spec.EffectiveAgentDefinition;
 import io.ma.managed.server.web.managed.AgentVersionSnapshot;
@@ -101,7 +101,7 @@ public final class ManagedDefinitions {
                             name,
                             new ManagedProfile.Tool(
                                     ManagedProfile.Kind.WORKSPACE,
-                                    ManagedWorkspaceFiles.schema(name),
+                                    ManagedWorkspaceFileDefinition.named(name).schema(),
                                     DurableJson.value(Map.of()),
                                     permission(configured)));
                 }
@@ -568,7 +568,7 @@ public final class ManagedDefinitions {
             if (!"agent_toolset".equals(set.path("type").asText())) continue;
             for (var entry : set.path("configs")) {
                 String name = entry.path("name").asText();
-                if (!ManagedWorkspaceFiles.names().contains(name)) continue;
+                if (!ManagedWorkspaceFileDefinition.names().contains(name)) continue;
                 var flag = entry.path("enabled");
                 // New definitions reject duplicates. Legacy ambiguous grants remain disabled.
                 if (seen.add(name) && flag.isBoolean() && flag.booleanValue()) enabled.add(name);
