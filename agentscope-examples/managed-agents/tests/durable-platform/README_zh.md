@@ -53,7 +53,11 @@ python3 agentscope-examples/managed-agents/tests/durable-platform/run.py --works
 | `--gateway-failover` | 已批准的工具产生第一次副作用后仍在等待。夹具终止 A 并让后续 TCP 连接转到已启动的 B。客户端用 A 的最后一个 SSE 游标收到下一条事件。同一 Run 成功结束，工具副作用只发生一次。 |
 | `--gateway-failover --restart-hands` | 先确认旧 Hands 退出，再放行工具。新的 Hands 恢复工具结果。`--gateway-failover` 也接受 `DURABLE_TEST_RESTART_HANDS=1`。 |
 | `--haproxy-drain` | A 停止后由 HAProxy 健康检查自动摘流。Gateway 重连到 B。夹具在 Worker 启动前记录 B 的 Hands 连接数，并在 Run 成功后校验净增。同一 Run 完成，工具结果只应用一次。 |
-| `--active-lease` | A 的模型请求尚未返回，数据库仍记录有效租约。终止 A 后，B 以更高的租约 epoch 接管同一 Run 并读回 A 在上一轮提交的回复。 |
+| `--active-lease` | A 的模型请求挂起时终止 A。退出后再次采样其有效租约。B 以更高的 epoch 接管同一 Run 并读回 A 在上一轮提交的回复。 |
+
+`--active-lease` 使用 A 退出后的有效租约样本确定最终期限。这会计入两次采样之间的心跳续期。
+按 PostgreSQL 时钟，A 的 `run.lost` 必须发生在到期时刻或之后。B 的 `model.request.started` 必须在该事件同时或之后。
+`takeoverSeconds` 记录从发起终止到 B 的模型回调之间的耗时。
 
 例如运行带 Hands 重启的场景。
 
