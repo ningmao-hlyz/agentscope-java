@@ -1,0 +1,115 @@
+{
+  "test_file": "agentscope-examples/managed-agents/control-plane/console/e2e/acceptance-pages.e2e.ts",
+  "targets": {
+    "targets": 5,
+    "upstream": {
+      "passed": 0,
+      "failed_including_timeouts": 5,
+      "matched_original_first_failure": 5
+    },
+    "integrated": {
+      "passed": 2,
+      "failed_including_timeouts": 3,
+      "matched_original_first_failure": 3
+    },
+    "both_fail_same_signature": 3,
+    "baseline_fail_to_integrated_pass": 2,
+    "baseline_pass_to_integrated_fail": 0
+  },
+  "mode": "Single CPU, Chromium, one worker, fixture APIs. Each commit runs its own test file and fixtures. The Chat PR also updates the two environment tests.",
+  "sources": {
+    "upstream": {
+      "commit": "3699806a260c41eb5f9f982699d57d99844a069e",
+      "tree": "dd5e827de2c446c151276bfb51a8876453ada0c4",
+      "spec_blob": "62919a31c522b9c24a81b1e56c0d0c8b68c7109d"
+    },
+    "integrated": {
+      "commit": "0848d0326c32c332e4970260e9ea35489041600f",
+      "tree": "82113f12e4e979d81dfbfb916c1387f0c49b128a",
+      "spec_blob": "44a68283443492cb6a1e59f9a9420cbc10f5d246"
+    }
+  },
+  "combined_draft_heads": {
+    "5268": "b106a1beb4316c702134cb838fa71965b9da34b1",
+    "5261": "539666b4f34852f33aeeb65c15d5670608500e5e",
+    "5269": "c94aee53d34995eeb22e562d09cc6b1bd04fc67b",
+    "4732": "45c38476b2b3bead42573a9d33414463bc0848dd",
+    "5265": "5163345e6fa0bbcd9f1e80aaab706b5ac2e9d2aa",
+    "5260": "ada6cfbf2ecd962a8285c9ce9b03b6e227ec1a81",
+    "5258": "16bc55ef5193620e40f7cce7b13bd9c2682c3ff0",
+    "5264": "66a98175c7b823d26676519ce60e588bcedb78ab",
+    "5257": "a6eb94986952ce8bb074dc4e33ee662b943ca14e",
+    "5267": "6c7ae1cae0659f6a7d26e6f01656e81f5f55e1fb",
+    "5263": "543bf804a5d29a4f8f33c6e49e98db01d1ea1932",
+    "5259": "4e61b138c6c1ed81233bba7659722844066d004a",
+    "5266": "c14a5ad54d15ed9609c2e7fb513049df599c063f",
+    "5270": "c533465dfc80069436106588763b7429dea7c18f"
+  },
+  "cases": {
+    "Measured zero telemetry remains different from missing telemetry": {
+      "upstream": {
+        "status": "failed",
+        "test_line": 140,
+        "first_failure_line": 147
+      },
+      "integrated": {
+        "status": "failed",
+        "test_line": 140,
+        "first_failure_line": 147
+      }
+    },
+    "New Managed session can create a default environment without manual selection": {
+      "upstream": {
+        "status": "failed",
+        "test_line": 199,
+        "first_failure_line": 219
+      },
+      "integrated": {
+        "status": "passed",
+        "test_line": 203,
+        "first_failure_line": null
+      }
+    },
+    "Endpoint contract provides authenticated Invocation snapshot, SSE and action examples": {
+      "upstream": {
+        "status": "timedOut",
+        "test_line": 223,
+        "first_failure_line": 233
+      },
+      "integrated": {
+        "status": "timedOut",
+        "test_line": 336,
+        "first_failure_line": 346
+      }
+    },
+    "Developer can manage self_hosted environments, bind an Agent and select the session environment": {
+      "upstream": {
+        "status": "failed",
+        "test_line": 270,
+        "first_failure_line": 319
+      },
+      "integrated": {
+        "status": "passed",
+        "test_line": 383,
+        "first_failure_line": null
+      }
+    },
+    "Endpoint playground restores the submitted invocation after a browser refresh": {
+      "upstream": {
+        "status": "failed",
+        "test_line": 345,
+        "first_failure_line": 364
+      },
+      "integrated": {
+        "status": "failed",
+        "test_line": 468,
+        "first_failure_line": 487
+      }
+    }
+  },
+  "workspace_control": {
+    "case": "Workspace discovers MCP before editing and combines installed skills with marketplace",
+    "upstream": "passed",
+    "combined": "passed"
+  }
+}
