@@ -1,22 +1,6 @@
-import { test, expect, type Page, type Route } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+import { mockConsoleApi as fixture } from './console-fixture';
 import { workspaceFile } from './workspace-file-fixture';
-
-async function fixture(page: Page, handler: (path: string, route: Route, json: (data: unknown) => Promise<void>) => Promise<boolean | void>, roles: string[] = ['admin', 'developer', 'operator', 'member']) {
-  const token = `test.${Buffer.from(JSON.stringify({ username: 'alice', roles })).toString('base64url')}.test`;
-  await page.addInitScript(t => localStorage.setItem('managed_agents_token', t), token);
-  page.on('pageerror', error => { throw error; });
-  await page.route('**/api/**', async route => {
-    const path = new URL(route.request().url()).pathname;
-    if (!path.startsWith('/api/')) return route.continue();
-    const json = (data: unknown) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) });
-    if (path === '/api/auth/dev-session') return route.fulfill({ status: 404 });
-    if (path === '/api/auth/me') return json({ username: 'alice', roles, isAdmin: roles.includes('admin') });
-    if (path === '/api/v1/me/scope') return json({ tenant: 'default', namespace: 'default', mode: 'single', selectorVisible: false, namespaces: [{ tenant: 'default', name: 'default', roles }] });
-    if (await handler(path, route, json)) return;
-    if (path.endsWith('/events/stream')) return route.fulfill({ contentType: 'text/event-stream', body: '' });
-    return json({ items: [], events: [], turns: [], commands: [], summary: {}, preferences: {} });
-  });
-}
 
 test('Workspace discovers MCP before editing and combines installed skills with marketplace', async ({ page }, testInfo) => {
   let tools = { tools: [], mcpServers: [] } as any;
@@ -423,7 +407,7 @@ test('Developer can manage self_hosted environments, bind an Agent and select th
     if (path === '/api/sessions' && route.request().method() === 'POST') { submitted = route.request().postDataJSON(); await json({ id: 'created', agentId: 'managed', phase: 'idle' }); return true; }
     if (path === '/api/sessions/created') { await json({ id: 'created', agentId: 'managed', phase: 'idle' }); return true; }
     return false;
-  }, ['developer', 'member']);
+  }, { roles: ['developer', 'member'] });
   await page.goto('/agent-center/environments');
   await expect(page.getByRole('link', { name: 'Environments', exact: true })).toBeVisible();
   await page.getByRole('button', { name: /New environment/ }).click();
