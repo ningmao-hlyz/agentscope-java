@@ -1,0 +1,79 @@
+{
+  "pr": 5257,
+  "head": "a6eb94986952ce8bb074dc4e33ee662b943ca14e",
+  "tree": "b9d134e14cfee5e8e11871e50049e469c641edb2",
+  "previous_head": "beabe8562a0e8383f0e05036ec757029ee584d4e",
+  "only_git_change_from_previous": {
+    "status": "D",
+    "path": ".github/workflows/durable-postgres-receipts.yml"
+  },
+  "current_head_run": {
+    "postgresql": "17.12",
+    "java": "Eclipse Adoptium OpenJDK 17.0.13+11",
+    "logical_cpus": 1,
+    "command": "mvn -B -ntp -o -T1 -s \"$MAVEN_SETTINGS\" \"-Dmaven.repo.local=$MAVEN_CACHE\" -Djacoco.skip=true -Dsurefire.failIfNoSpecifiedTests=false -DforkCount=1 -Dspotless.check.skip=true -pl :agentscope-extensions-durable-jdbc -am \"-Ddurable.test.jdbcUrl=$JDBC_URL\" '-Dtest=BackendAssemblyTest#largeCas*' test",
+    "jdbc_url_template": "jdbc:postgresql://127.0.0.1:<PORT>/<DB>?user=<TEST_ROLE>&ApplicationName=jdbc_receipts",
+    "jdbc_evidence": {
+      "surefire_property": "durable.test.jdbcUrl",
+      "exact_url_matched": true,
+      "server_connection_authorizations_for_test_database": 35,
+      "schemas_created_by_tagged_jdbc_application": 2,
+      "same_schemas_dropped": 2
+    },
+    "suite": "io.agentscope.extensions.durable.jdbc.BackendAssemblyTest",
+    "status": "PASS",
+    "counts": {
+      "run": 2,
+      "passed": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "passed_cases": [
+      "largeCasReplaysItsReceiptWhileObjectStorageIsUnavailable",
+      "largeCasRechecksTheVersionAfterUploadingOutsideTheTransaction"
+    ],
+    "postgresql_stopped": true
+  },
+  "historical_benchmark": {
+    "before_commit": "229b7e5b842b1383459c9778578a31d1ad008f5c",
+    "after_commit": "42e07345865adc87ebfb99b465a4d483cfc4a1bc",
+    "rounds_per_build_size_phase": 6,
+    "measured_calls_per_round": 128,
+    "measured_calls_per_build_size_phase": 768,
+    "metric_order": [
+      "before",
+      "after"
+    ],
+    "median_successful_calls_per_second": {
+      "64_KiB_replay_after_replacement": [
+        145.3,
+        681.5
+      ],
+      "64_KiB_create": [
+        37.4,
+        36.9
+      ],
+      "1_KiB_inline_replay_after_replacement": [
+        1241.0,
+        1150.2
+      ]
+    },
+    "inline_replay_median_paired_change_percent": -14.1,
+    "replays_matching_original_version_both_builds_and_sizes": 3072,
+    "fresh_jvm_reads_matching_replacement_both_builds_and_sizes": 3072,
+    "separate_64_KiB_replay_probe": {
+      "replays_per_build": 64,
+      "object_uploads": [
+        64,
+        0
+      ]
+    },
+    "source_sha256": {
+      "rounds.csv": "387d7d1a947081f6cff25583ef0db09797f88de314c36b36fbced53f3d45a650",
+      "results.csv": "ccbfe1e4a1567f5a935c479d65a9935b50cc72cdba126c1687463679a827da0e",
+      "probe-summary.csv": "f68ffed166fa4e08ed1ae846b394ec4ad4cc3cd6556448d945795bcc4df1debb"
+    },
+    "workload": "Local SQLite and filesystem object store. Two Java clients on one CPU."
+  }
+}

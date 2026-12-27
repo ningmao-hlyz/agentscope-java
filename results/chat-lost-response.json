@@ -1,0 +1,62 @@
+{
+  "service_commit": "3699806a260c41eb5f9f982699d57d99844a069e",
+  "database": "PostgreSQL 17.12",
+  "provider": "No model calls",
+  "method": "Drop the first successful HTTP response only after a separate database read confirms the session was committed.",
+  "old": {
+    "ui_commit": "3699806a260c41eb5f9f982699d57d99844a069e",
+    "browser": "161.0.8219.4",
+    "observations": [
+      {
+        "step": "beforeFirstClick",
+        "sessionCount": 0,
+        "createdMarkerCount": 0
+      },
+      {
+        "step": "committedBeforeBrowserAbort",
+        "sessionCount": 1,
+        "createdMarkerCount": 1
+      },
+      {
+        "step": "afterRetry",
+        "sessionCount": 2,
+        "createdMarkerCount": 2
+      }
+    ],
+    "first_upstream_status": 200,
+    "retry_payload_matches_first": true,
+    "retry_reuses_first_key": false,
+    "source_sha256": "362c70ff62e8238635760cefde63cc11ec8d0cac53a8e5b786b243311efa4dc6"
+  },
+  "final": {
+    "ui_commit": "539666b4f34852f33aeeb65c15d5670608500e5e",
+    "browser": "161.0.8219.4",
+    "observations": [
+      {
+        "step": "beforeFirstClick",
+        "sessionCount": 0,
+        "createdMarkerCount": 0
+      },
+      {
+        "step": "committedBeforeBrowserAbort",
+        "sessionCount": 1,
+        "createdMarkerCount": 1
+      },
+      {
+        "step": "afterRetry",
+        "sessionCount": 1,
+        "createdMarkerCount": 1
+      },
+      {
+        "step": "afterExplicitNew",
+        "sessionCount": 2,
+        "createdMarkerCount": 2
+      }
+    ],
+    "first_upstream_status": 200,
+    "retry_payload_matches_first": true,
+    "retry_reuses_first_key": true,
+    "source_sha256": "43205fdf073ea2c17b2b3acca89f337723618f2a8bf94cd15889a3b340a69e2c",
+    "intentional_create_uses_new_key": true
+  }
+}

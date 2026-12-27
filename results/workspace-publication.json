@@ -1,0 +1,99 @@
+{
+  "commit": "a7b6945f3ecc1351504aab18609cc30b702fa3ae",
+  "source_sha256": "fb2787bf17d6a95fa6f2a6b9ece66f48dc083e459c35240b6427ae3f30c6e187",
+  "stack": "Local Chromium, real Go control plane and PostgreSQL. Fixture account.",
+  "database": {
+    "postgres": "17.12",
+    "workspaceRevisions": [
+      1,
+      2,
+      3
+    ],
+    "agentVersions": [
+      1,
+      2
+    ],
+    "adopted": 3,
+    "savedReadPolicy": "always_ask",
+    "writeExplicitlyEnabled": false,
+    "originalInvalidPreserved": true,
+    "latestDraftEqualsFrozenChild": true,
+    "englishSavedMaxIterations": 3
+  },
+  "browser_actions": [
+    {
+      "scenario": "从工作区列表创建资源",
+      "result": "pass"
+    },
+    {
+      "scenario": "中文原文编辑器保存并显示字段诊断",
+      "result": "pass"
+    },
+    {
+      "scenario": "英文工作区重开同一条诊断",
+      "result": "pass"
+    },
+    {
+      "scenario": "可移植工作区发布保留原文",
+      "result": "pass",
+      "workspaceVersion": 1
+    },
+    {
+      "scenario": "中文发布并应用拒绝无效迭代且保留原版本",
+      "result": "pass",
+      "status": 400,
+      "preservedAgentVersion": 1
+    },
+    {
+      "scenario": "中文文件编辑器修复后清除结构诊断",
+      "result": "pass"
+    },
+    {
+      "scenario": "父级未启用时应用拒绝子级持久读工具",
+      "result": "pass",
+      "status": 400,
+      "preservedAgentVersion": 1
+    },
+    {
+      "scenario": "中文权限编辑器保存按次审批且写入保持关闭",
+      "result": "pass"
+    },
+    {
+      "scenario": "英文工具页重读已保存的独立权限",
+      "result": "pass"
+    },
+    {
+      "scenario": "中文发布并应用成功且新版本绑定正确",
+      "result": "pass",
+      "workspaceVersion": 3
+    },
+    {
+      "scenario": "重新进入英文活动工具列表确认审批状态",
+      "result": "pass"
+    },
+    {
+      "scenario": "英文结构化编辑器保存越界值并在表单显示诊断",
+      "result": "pass"
+    },
+    {
+      "scenario": "英文表单修复后重开保留新值并清除提示",
+      "result": "pass"
+    },
+    {
+      "scenario": "英文表单阻止小数写入并保留原整数",
+      "result": "pass"
+    },
+    {
+      "scenario": "中文原文编辑保存小数并返回字段诊断",
+      "result": "pass"
+    },
+    {
+      "scenario": "英文字段表单说明不支持小数原文",
+      "result": "pass"
+    }
+  ],
+  "api_status_counts": {
+    "200": 207,
+    "400": 2
+  }
+}

@@ -1,0 +1,128 @@
+{
+  "pr": 5258,
+  "head": "16bc55ef5193620e40f7cce7b13bd9c2682c3ff0",
+  "tree": "975b6a19fc1875d0a218423bd09a582f670e134a",
+  "previous_head": "f91d5bb1e7649255f17db024a5b441669f564517",
+  "only_git_change_from_previous": {
+    "status": "D",
+    "path": ".github/workflows/durable-postgres-receipts.yml"
+  },
+  "current_head_run": {
+    "postgresql": "17.12",
+    "java": "Eclipse Adoptium OpenJDK 17.0.13+11",
+    "logical_cpus": 1,
+    "command": "mvn -B -ntp -o -T1 -s \"$MAVEN_SETTINGS\" \"-Dmaven.repo.local=$MAVEN_CACHE\" -Djacoco.skip=true -Dsurefire.failIfNoSpecifiedTests=false -DforkCount=1 -Dspotless.check.skip=true -pl :agentscope-extensions-durable-jdbc -am \"-Ddurable.test.jdbcUrl=$JDBC_URL\" '-Dtest=DurableBackendTest#scopedSnapshotsEnforceTheRequestNamespaceBoundary+sparseResourceSearchStopsAtTheFirstShortKeyPage+resourceSearchSkipsAcrossKeyPagesAndReadsOnlyTheRequestedValues' test",
+    "jdbc_url_template": "jdbc:postgresql://127.0.0.1:<PORT>/<DB>?user=<TEST_ROLE>&ApplicationName=jdbc_pinned",
+    "jdbc_evidence": {
+      "surefire_property": "durable.test.jdbcUrl",
+      "exact_url_matched": true,
+      "server_connection_authorizations_for_test_database": 27,
+      "schemas_created_by_tagged_jdbc_application": 3,
+      "same_schemas_dropped": 3
+    },
+    "suite": "io.agentscope.extensions.durable.jdbc.DurableBackendTest",
+    "status": "PASS",
+    "counts": {
+      "run": 3,
+      "passed": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "passed_cases": [
+      "scopedSnapshotsEnforceTheRequestNamespaceBoundary",
+      "sparseResourceSearchStopsAtTheFirstShortKeyPage",
+      "resourceSearchSkipsAcrossKeyPagesAndReadsOnlyTheRequestedValues"
+    ],
+    "postgresql_stopped": true
+  },
+  "historical_benchmark": {
+    "before_backend_source_commit": "f5d3c1b90106195c9b0683f3ac8aa967c3131f18",
+    "after_backend_source_git_blob": "e0eeba4464b36479d01e43442695a3155565d64e",
+    "pinned_position": 1033,
+    "batches_per_implementation": 2,
+    "warmup_views_excluded_per_batch": 16,
+    "measured_views_per_batch": 15,
+    "measured_views_per_implementation": 30,
+    "metric_order": [
+      "before",
+      "after"
+    ],
+    "latency_ms": {
+      "first": {
+        "p50": [
+          7.17,
+          23.47
+        ],
+        "p95": [
+          23.08,
+          35.3
+        ]
+      },
+      "siblings": {
+        "p50": [
+          75.42,
+          30.95
+        ],
+        "p95": [
+          105.07,
+          44.2
+        ]
+      },
+      "total": {
+        "p50": [
+          84.35,
+          53.53
+        ],
+        "p95": [
+          114.94,
+          69.22
+        ]
+      }
+    },
+    "per_view_io_column_order": [
+      "history_pages",
+      "history_page_rows",
+      "keyed_rows",
+      "external_object_reads"
+    ],
+    "per_view_io": {
+      "before": {
+        "first": [
+          5,
+          1033,
+          0,
+          1
+        ],
+        "siblings": [
+          35,
+          7231,
+          0,
+          7
+        ]
+      },
+      "after": {
+        "first": [
+          5,
+          1033,
+          0,
+          1
+        ],
+        "siblings": [
+          0,
+          0,
+          63,
+          7
+        ]
+      }
+    },
+    "source_sha256": {
+      "before-1.csv": "4d9d251308272fd3b02ea241b2f90393d88c4fc9995e190562f8a1261955de79",
+      "before-2.csv": "3fb53e8fae0769833378675f399f97ab3972950bd1e39ea737a411cdc4a13ec3",
+      "after-1.csv": "62a21e254b70d1552718314125d36bafd0f0ca5ccf29d3cd03ed5a4976ab0441",
+      "after-2.csv": "92649b1797001f8a4b4c546f1a9407c78c59fa6e2700b7e86aaa8f1180cd7797",
+      "summary.json": "8c9f8ef3fd28fca7b2c35adf95127927132f9985db896065ab176b0ba7e27251"
+    },
+    "workload": "Single CPU on local PostgreSQL and HikariCP. One fixed version, first namespace followed by seven siblings; warmups excluded. Total latency is calculated per view."
+  }
+}
