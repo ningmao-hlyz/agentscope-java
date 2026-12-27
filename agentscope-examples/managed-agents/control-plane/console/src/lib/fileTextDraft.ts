@@ -48,7 +48,7 @@ export class FileTextDraft {
     if (removed === added) return new FileTextDraft(value, this.endings, opened);
     const before = countBreaks(this.value, 0, start);
     const reused = Math.min(added, removed);
-    const fallback = (removed ? this.endings[before + removed - 1] : this.endings[0]) ?? "\n";
+    const fallback = this.endings[Math.max(0, before + removed - 1)] ?? "\n";
     return new FileTextDraft(value, [
       ...this.endings.slice(0, before + reused),
       ...Array<string>(added - reused).fill(fallback),

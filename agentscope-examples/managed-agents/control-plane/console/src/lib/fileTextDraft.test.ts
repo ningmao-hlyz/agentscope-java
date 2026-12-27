@@ -21,6 +21,16 @@ describe("FileTextDraft", () => {
     expect(draft.edit("a\nb\nc", 3).serialize()).toBe(original);
   });
 
+  it.each([
+    ["first line", "a\n\nb\nc", 2, "a\r\n\r\nb\nc"],
+    ["last line", "a\nb\nc\nmore", 10, "a\r\nb\nc\nmore"],
+  ] as const)("uses the adjacent separator when inserting on the %s", (_label, value, caret, expected) => {
+    const draft = FileTextDraft.from("a\r\nb\nc");
+    const inserted = draft.edit(value, caret);
+    expect(inserted.serialize()).toBe(expected);
+    expect(inserted.edit(draft.value, draft.value.length).serialize()).toBe("a\r\nb\nc");
+  });
+
   it("restores the exact original file when all visible changes are undone", () => {
     const original = "a\rb\nc\r\nd";
     const draft = FileTextDraft.from(original);
