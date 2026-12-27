@@ -1,5 +1,5 @@
 import { ModelSelect } from "@/features/models/ModelSelect";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { clearToken, getToken, signInPath } from "@/lib/apiClient";
 import { getAccountIdentity } from "@/lib/accountIdentity";
@@ -1255,8 +1255,11 @@ function SessionOptions({
   agent: string;
 }) {
   const [versions, set] = useState<number[]>(),
-    [env, load] = useState<{ id: string; name: string }[]>([]),
+    [env, load] = useState<{ id: string; name: string; type: string }[]>([]),
+    [environmentId, setEnvironmentId] = useState(""),
     [error, fail] = useState("");
+  const selfHosted = environmentId !== "" && env.some((e) => e.id === environmentId && e.type === "self_hosted");
+  const hintId = useId();
   return (
     <details
       onToggle={(e) => {
@@ -1284,7 +1287,12 @@ function SessionOptions({
       </label>
       <label>
         执行环境
-        <select name="environment">
+        <select
+          name="environment"
+          value={environmentId}
+          onChange={(e) => setEnvironmentId(e.target.value)}
+          aria-describedby={selfHosted ? hintId : undefined}
+        >
           <option value="">Agent 默认环境</option>
           {env.map((e) => (
             <option key={e.id} value={e.id}>
@@ -1293,6 +1301,13 @@ function SessionOptions({
           ))}
         </select>
       </label>
+      <div id={hintId} role="status">
+        {selfHosted && (
+          <p className="px-3 py-2 text-sm">
+            已选择自托管环境。Managed Durable 支持 cloud 和 local，自托管环境需要服务端支持。
+          </p>
+        )}
+      </div>
     </details>
   );
 }
