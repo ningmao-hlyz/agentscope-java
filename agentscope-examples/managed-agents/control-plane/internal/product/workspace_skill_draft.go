@@ -71,8 +71,8 @@ func (s *Server) editCustomSkill(c *gin.Context, owner, scope, id, disk string) 
 			return false
 		}
 	}
-	if scope == scopeTypeAgent && files == nil {
-		if err := s.editWorkspaceFiles(c.Request.Context(), owner, scope, id, disk, workspaceFileEdit{from: "skills/" + name}); err != nil {
+	if files == nil {
+		if err := s.editWorkspaceFiles(c.Request.Context(), owner, scope, id, disk, workspaceFileEdit{from: "skills/" + name, removeSkill: true}); err != nil {
 			workspaceFileError(c, err)
 			return false
 		}
@@ -94,7 +94,6 @@ func (s *Server) editCustomSkill(c *gin.Context, owner, scope, id, disk string) 
 // The file set, the workspace reference and its draft version are one publication input.
 // The local files are mirrors. Install them only after the database confirms the commit.
 func (s *Server) mutateCustomSkill(ctx context.Context, owner, scope, id, disk, name string, files map[string]string) error {
-	prefix := "skills/" + name + "/"
 	paths := make([]string, 0, len(files))
 	bodies := make([]string, 0, len(files))
 	for path, body := range files {
@@ -116,65 +115,31 @@ func (s *Server) mutateCustomSkill(ctx context.Context, owner, scope, id, disk, 
 		})
 	}
 	err := locked(ctx, func(tx pgx.Tx) error {
-		if files == nil {
-			// Also mark a legacy disk-only skill so other replicas skip its old mirror.
-			if _, err := tx.Exec(ctx, `WITH removed AS (
-				DELETE FROM workspace_files WHERE owner_id=$1 AND scope_type=$2 AND scope_id=$3
-				AND starts_with(path,$4) RETURNING path)
-				INSERT INTO workspace_files(owner_id,scope_type,scope_id,path,updated_at)
-				SELECT $1,$5,$3,p.path,$6 FROM (SELECT path FROM removed UNION SELECT $7::text) p
-				ON CONFLICT DO NOTHING`, owner, scope, id, prefix, deletedDraftScope(scope), nowMillis(), prefix+"SKILL.md"); err != nil {
-				return err
-			}
-		} else {
-			if err := importLegacySkillFiles(ctx, tx, owner, scope, id, disk, name, files); err != nil {
-				return err
-			}
-			if err := checkDraftPaths(ctx, tx, owner, scope, id, "skills/"+name, paths); err != nil {
-				return err
-			}
-			_, err := tx.Exec(ctx, `INSERT INTO workspace_files(owner_id,scope_type,scope_id,path,content,updated_at)
-				SELECT $1,$2,$3,f.path,f.content,$6 FROM unnest($4::text[],$5::text[]) AS f(path,content)
-				ON CONFLICT (owner_id,scope_type,scope_id,path)
-				DO UPDATE SET content=EXCLUDED.content,updated_at=EXCLUDED.updated_at`, owner, scope, id, paths, bodies, nowMillis())
+		if err := importLegacySkillFiles(ctx, tx, owner, scope, id, disk, name, files); err != nil {
+			return err
+		}
+		if err := checkDraftPaths(ctx, tx, owner, scope, id, "skills/"+name, paths); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO workspace_files(owner_id,scope_type,scope_id,path,content,updated_at)
+			SELECT $1,$2,$3,f.path,f.content,$6 FROM unnest($4::text[],$5::text[]) AS f(path,content)
+			ON CONFLICT (owner_id,scope_type,scope_id,path)
+			DO UPDATE SET content=EXCLUDED.content,updated_at=EXCLUDED.updated_at`, owner, scope, id, paths, bodies, nowMillis())
+		if err != nil {
+			return err
+		}
+		for path, content := range files {
+			tmp, err := stageDraftMirror(filepath.Join(disk, path), &content)
 			if err != nil {
 				return err
 			}
-			for path, content := range files {
-				tmp, err := stageDraftMirror(filepath.Join(disk, path), &content)
-				if err != nil {
-					return err
-				}
-				staged[path] = tmp
-			}
+			staged[path] = tmp
 		}
 		if scope == scopeTypeAgent {
 			// A private file edit does not publish a new Agent version or enable a skill.
 			return nil
 		}
-		var previous *string
-		if err := tx.QueryRow(ctx, `SELECT skills_json FROM workspaces WHERE owner_id=$1 AND workspace_id=$2 FOR UPDATE`, owner, id).Scan(&previous); err != nil {
-			return err
-		}
-		refs := parseJSONArray(deref(previous))
-		next := make([]any, 0, len(refs)+1)
-		found := false
-		for _, ref := range refs {
-			m, _ := ref.(map[string]any)
-			if m["name"] == name || m["id"] == name {
-				found = true
-				if files == nil {
-					continue
-				}
-			}
-			next = append(next, ref)
-		}
-		if files != nil && !found {
-			next = append(next, gin.H{"type": "workspace", "name": name})
-		}
-		_, err := tx.Exec(ctx, `UPDATE workspaces SET skills_json=$1,head_version=head_version+1,updated_at=$2
-			WHERE owner_id=$3 AND workspace_id=$4`, mustJSON(next), nowMillis(), owner, id)
-		return err
+		return updateWorkspaceSkillReference(ctx, tx, owner, id, name, true)
 	})
 	if err != nil {
 		return err
@@ -184,14 +149,6 @@ func (s *Server) mutateCustomSkill(ctx context.Context, owner, scope, id, disk, 
 	defer cancel()
 	err = locked(finish, func(tx pgx.Tx) error {
 		// A concurrent writer can commit between the two transactions.
-		if files == nil {
-			var present bool
-			if err := tx.QueryRow(finish, `SELECT EXISTS (SELECT 1 FROM workspace_files WHERE
-				owner_id=$1 AND scope_type=$2 AND scope_id=$3 AND starts_with(path,$4))`, owner, scope, id, prefix).Scan(&present); err != nil || present {
-				return err
-			}
-			return os.RemoveAll(skillDir(disk, name))
-		}
 		rows, err := tx.Query(finish, `SELECT path,content FROM workspace_files WHERE
 			owner_id=$1 AND scope_type=$2 AND scope_id=$3 AND path=ANY($4)`, owner, scope, id, paths)
 		if err != nil {
@@ -215,6 +172,33 @@ func (s *Server) mutateCustomSkill(ctx context.Context, owner, scope, id, disk, 
 		return fmt.Errorf("skill draft committed; local mirror update failed: %w", err)
 	}
 	return nil
+}
+
+// Commit the reference and head with the files that the next publication will use.
+func updateWorkspaceSkillReference(ctx context.Context, tx pgx.Tx, owner, id, name string, include bool) error {
+	var previous *string
+	if err := tx.QueryRow(ctx, `SELECT skills_json FROM workspaces WHERE owner_id=$1 AND workspace_id=$2 FOR UPDATE`, owner, id).Scan(&previous); err != nil {
+		return err
+	}
+	refs := parseJSONArray(deref(previous))
+	next := make([]any, 0, len(refs)+1)
+	found := false
+	for _, ref := range refs {
+		m, _ := ref.(map[string]any)
+		if m["name"] == name || m["id"] == name {
+			found = true
+			if !include {
+				continue
+			}
+		}
+		next = append(next, ref)
+	}
+	if include && !found {
+		next = append(next, gin.H{"type": "workspace", "name": name})
+	}
+	_, err := tx.Exec(ctx, `UPDATE workspaces SET skills_json=$1,head_version=head_version+1,updated_at=$2
+		WHERE owner_id=$3 AND workspace_id=$4`, mustJSON(next), nowMillis(), owner, id)
+	return err
 }
 
 // Read the main file and its companions in the same SQL snapshot.

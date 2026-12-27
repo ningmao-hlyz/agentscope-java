@@ -141,6 +141,58 @@ func TestPrivateLegacySkillFirstEdit(t *testing.T) {
 	}
 }
 
+func TestPrivateSkillViewsRespectDirectoryRemoval(t *testing.T) {
+	const owner, id = "skill-owner", "assistant"
+	const skills = "/api/agents/assistant/skills/workspace"
+	const file = "/api/agents/assistant/workspace/file?path="
+	s := resourceTestServer(t)
+	s.cfg.WorkspaceRoot = t.TempDir()
+	replica := &Server{db: s.db, cfg: s.cfg}
+	replica.cfg.WorkspaceRoot = t.TempDir()
+	resourceSQL(t, s, "INSERT INTO agents(owner_id,agent_id,name,head_version,created_at,updated_at) VALUES ($1,$2,'Assistant',1,1,1)", owner, id)
+	a, b := legacySkillRouter(s, owner), legacySkillRouter(replica, owner)
+	disk := filepath.Join(s.cfg.WorkspaceRoot, owner, id)
+	writeLegacySkillFile(t, disk, "skills/old/SKILL.md", "old")
+	writeLegacySkillFile(t, disk, "skills/old-extra/SKILL.md", "keep")
+	writeLegacySkillFile(t, disk, "skills/old-extra/assets/notes.md", "removed")
+	legacySkillCall(t, b, "PUT", skills+"/modern", gin.H{"markdown": "modern"}, 200)
+	list := func(wantOld bool, companions int) {
+		t.Helper()
+		var entries []struct {
+			DirName       string
+			ResourceCount int
+		}
+		if err := json.Unmarshal(legacySkillCall(t, a, "GET", skills, nil, 200), &entries); err != nil {
+			t.Fatal(err)
+		}
+		names := map[string]bool{}
+		for _, e := range entries {
+			names[e.DirName] = true
+			if e.DirName == "old-extra" && e.ResourceCount != companions {
+				t.Fatalf("old-extra has %d visible companions, want %d", e.ResourceCount, companions)
+			}
+		}
+		if names["old"] != wantOld || !names["old-extra"] || !names["modern"] {
+			t.Fatalf("listed skills: %v", names)
+		}
+	}
+	list(true, 1)
+	legacySkillCall(t, b, "DELETE", file+"skills/old", nil, 204)
+	list(false, 1)
+	legacySkillCall(t, a, "GET", skills+"/old", nil, 404)
+	legacySkillCall(t, a, "GET", file+"skills/old/SKILL.md", nil, 404)
+	legacySkillCall(t, b, "DELETE", file+"skills/old-extra/assets", nil, 204)
+	var draft skillDraftRequest
+	if err := json.Unmarshal(legacySkillCall(t, a, "GET", skills+"/old-extra", nil, 200), &draft); err != nil || draft.Markdown != "keep" || len(draft.Resources) != 0 {
+		t.Fatalf("remaining legacy draft: %+v, %v", draft, err)
+	}
+	legacySkillCall(t, b, "PUT", skills+"/old", gin.H{"markdown": "recreated"}, 200)
+	list(true, 0)
+	if got := string(legacySkillCall(t, a, "GET", file+"skills/old/SKILL.md", nil, 200)); got != "recreated" {
+		t.Fatal(got)
+	}
+}
+
 func TestMarketplaceReinstallAfterReplicaDelete(t *testing.T) {
 	const owner, id = "market-owner", "work"
 	s := resourceTestServer(t)
@@ -166,7 +218,27 @@ func TestMarketplaceReinstallAfterReplicaDelete(t *testing.T) {
 	legacySkillCall(t, a, "PUT", skill, gin.H{"markdown": "custom", "resources": gin.H{"old.md": "prior"}}, 200)
 	// B cannot see this local-only attachment when it deletes the draft.
 	writeLegacySkillFile(t, disk, "skills/"+name+"/local.dat", "\x00local")
+	// The generic file view of a linked Agent uses the same workspace scope.
+	resourceSQL(t, s, "INSERT INTO agents(owner_id,agent_id,name,workspace_id,workspace_path,head_version,created_at,updated_at) VALUES ($1,'linked','Linked',$2,$3,1,1,1)", owner, id, disk)
+	file := "/api/agents/linked/workspace/file?path=skills/" + name + "/"
+	legacySkillCall(t, a, "GET", file+"local.dat", nil, 200)
+	// Replacing shared text with local bytes creates an exact disk-ID exception.
+	const attachment = "replaced.dat"
+	rel := "skills/" + name + "/" + attachment
+	legacySkillCall(t, a, "PUT", "/api/workspaces/work/file", gin.H{"path": rel, "content": "text"}, 200)
+	tmp := filepath.Join(t.TempDir(), "upload")
+	if err := os.WriteFile(tmp, []byte("local\x00bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.editWorkspaceFiles(t.Context(), owner, scopeTypeWorkspace, id, disk, workspaceFileEdit{to: rel, upload: tmp}); err != nil {
+		t.Fatal(err)
+	}
+	if b := legacySkillCall(t, a, "GET", file+attachment, nil, 200); string(b) != "local\x00bytes" {
+		t.Fatalf("local attachment = %q", b)
+	}
 	legacySkillCall(t, b, "DELETE", skill, nil, 204)
+	legacySkillCall(t, a, "GET", file+"local.dat", nil, 404)
+	legacySkillCall(t, a, "GET", file+attachment, nil, 404)
 	legacySkillCall(t, a, "GET", skill, nil, 404)
 	// Another old package exists only on A. Its name also matches a SQL LIKE pattern.
 	writeLegacySkillFile(t, disk, "skills/report_one/SKILL.md", "keep me")

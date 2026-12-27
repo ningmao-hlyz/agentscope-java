@@ -41,7 +41,7 @@ tools/managed-native.sh cli workspace revisions
 
 The YAML header of `SKILL.md` needs `name: review` and `description`. Newly added MCP servers request approval on each call by default. Configure managed command and file access separately in the workspace sandbox permissions.
 
-Saving a custom skill commits its Markdown and all supplied resource files together. Omitted resources keep their existing contents. If PostgreSQL rejects a file, the previous draft and published revision are still available.
+Saving a custom skill commits its Markdown and all supplied resource files together. Omitted resources keep their existing contents. If PostgreSQL rejects a file, the previous draft and published revision are still available. Deleting the skill removes it from the draft and hides its old files on other replicas, including local attachments shown through a linked Agent.
 
 The console saves tool and MCP connection edits against the workspace or Agent definition version shown when you opened the editor. If the configuration changes before you save, reopen the connection and review the latest settings.
 

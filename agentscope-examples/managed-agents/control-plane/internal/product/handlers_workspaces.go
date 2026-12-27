@@ -593,7 +593,7 @@ func (s *Server) wsListSkills(c *gin.Context) {
 	for path, content := range files {
 		// skills/<name>/SKILL.md
 		parts := strings.Split(path, "/")
-		if len(parts) < 3 || parts[0] != "skills" || parts[2] != "SKILL.md" {
+		if len(parts) != 3 || parts[0] != "skills" || parts[2] != "SKILL.md" {
 			continue
 		}
 		name := parts[1]

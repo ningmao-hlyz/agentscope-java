@@ -20,10 +20,59 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
+
+type skillPathQuerier interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+// Explicit definitions and tombstones shadow a disk path and its descendants.
+// A live child also makes its ancestors directories, without hiding its siblings.
+type legacySkillPaths map[string]bool
+
+func skillDraftPaths(ctx context.Context, q skillPathQuerier, owner, scope, id, dir string) (legacySkillPaths, error) {
+	rows, err := q.Query(ctx, `SELECT path,scope_type=$3 FROM workspace_files
+		WHERE owner_id=$1 AND scope_id=$2 AND scope_type IN ($3,$4)
+		AND (path='skills' OR path=$5 OR starts_with(path,$5||'/'))`,
+		owner, id, scope, deletedDraftScope(scope), dir)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	paths := legacySkillPaths{}
+	for rows.Next() {
+		var name string
+		var live bool
+		if err := rows.Scan(&name, &live); err != nil {
+			return nil, err
+		}
+		paths[name] = true
+		if live {
+			for p := path.Dir(name); p != "."; p = path.Dir(p) {
+				if _, seen := paths[p]; !seen {
+					paths[p] = false
+				}
+			}
+		}
+	}
+	return paths, rows.Err()
+}
+
+func (shadow legacySkillPaths) hidesFile(name string) bool {
+	if _, found := shadow[name]; found {
+		return true
+	}
+	for p := path.Dir(name); p != "."; p = path.Dir(p) {
+		if shadow[p] {
+			return true
+		}
+	}
+	return false
+}
 
 // A private skill predating workspace_files can have its only copy on this replica.
 // Import omitted text resources under the same package lock and transaction as the edit.
@@ -50,23 +99,9 @@ func importLegacySkillFiles(ctx context.Context, tx pgx.Tx, owner, scope, id, di
 	}
 
 	// Database files and deletion markers take precedence over old disk contents.
-	rows, err := tx.Query(ctx, `SELECT path FROM workspace_files
-		WHERE owner_id=$1 AND scope_id=$2 AND scope_type IN ($3,$4)
-		AND (path='skills' OR path=$5 OR starts_with(path,$5||'/'))`,
-		owner, id, scope, deletedDraftScope(scope), dir)
-	if err != nil {
+	known, err := skillDraftPaths(ctx, tx, owner, scope, id, dir)
+	if err != nil || known.hidesFile(main) {
 		return err
-	}
-	paths, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return err
-	}
-	known := make(map[string]bool, len(paths))
-	for _, path := range paths {
-		if path == main || path == dir || path == "skills" {
-			return nil
-		}
-		known[path] = true
 	}
 
 	// WalkDir follows its starting path. An alias of another package is not a
@@ -92,7 +127,7 @@ func importLegacySkillFiles(ctx context.Context, tx pgx.Tx, owner, scope, id, di
 			}
 			return nil
 		}
-		if _, supplied := edits[path]; supplied || !entry.Type().IsRegular() || path == dir+"/"+marketplaceMetadataFile {
+		if _, supplied := edits[path]; supplied || known.hidesFile(path) || !entry.Type().IsRegular() || path == dir+"/"+marketplaceMetadataFile {
 			return nil
 		}
 		clean, err := cleanRelPath(path)
