@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { builtinToolsetIssue, getAgent, type AgentDefinition, type AgentToolset } from '../api/agents';
 import {
   BuiltinToolInfo,
@@ -23,6 +23,7 @@ import {
   McpServerConfig,
   ToolPermissionType,
   builtinConfigChanges,
+  managedFileStatus,
   computeEnabledBuiltins,
   computeToolPolicies,
   fetchBuiltinCatalog,
@@ -66,7 +67,7 @@ const S: Record<string, React.CSSProperties> = {
     background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 10,
     padding: '12px 14px', marginBottom: 8,
   },
-  cb: { marginTop: 4 },
+  cb: { marginTop: 4, width: 'auto', flexShrink: 0, alignSelf: 'flex-start' },
   rowName: { fontWeight: 600, color: '#0f172a', fontSize: '0.9rem' },
   rowDesc: { color: '#64748b', fontSize: '0.82rem', marginTop: 2, lineHeight: 1.45 },
   addBtn: {
@@ -170,6 +171,7 @@ export function BuiltinToolForm({ catalog, tools, onSave, workspaceDraft = false
   onSave: (updates: BuiltinConfigChange[]) => void | Promise<void>;
   workspaceDraft?: boolean;
 }) {
+  const descriptionPrefix = useId();
   const [enabled, setEnabled] = useState(() => computeEnabledBuiltins(catalog, tools));
   const [policies, setPolicies] = useState(() => computeToolPolicies(catalog, tools));
   const [saving, setSaving] = useState(false);
@@ -214,6 +216,7 @@ export function BuiltinToolForm({ catalog, tools, onSave, workspaceDraft = false
     padding: '4px 8px',
     color: '#475569',
     background: '#ffffff',
+    width: 'auto',
     flexShrink: 0,
   };
 
@@ -229,9 +232,11 @@ export function BuiltinToolForm({ catalog, tools, onSave, workspaceDraft = false
             <div style={S.groupHeader}>{group}</div>
             {items.map(b => (
               <div key={b.id} style={S.row}>
-                <label style={{ display: 'flex', gap: 12, flex: 1 }}>
+                <label style={{ display: 'flex', gap: 12, flex: 1, minWidth: 0 }}>
                   <input
                     type="checkbox"
+                    aria-label={b.requiresExplicitEnable ? b.id : undefined}
+                    aria-describedby={b.requiresExplicitEnable ? `${descriptionPrefix}-${b.id}` : undefined}
                     disabled={saving}
                     checked={enabled.has(b.id)}
                     onChange={() => toggle(b.id)}
@@ -239,7 +244,10 @@ export function BuiltinToolForm({ catalog, tools, onSave, workspaceDraft = false
                   />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={S.rowName}>{b.id}</div>
-                    {b.description && <div style={S.rowDesc}>{b.description}</div>}
+                    <div id={b.requiresExplicitEnable ? `${descriptionPrefix}-${b.id}` : undefined}>
+                      {b.requiresExplicitEnable && <div style={S.rowDesc}>{workspaceDraft ? 'Managed（已保存）' : 'Managed (saved)'} · {managedFileStatus(b, tools, workspaceDraft ? 'zh' : 'en')}</div>}
+                      {b.description && <div style={S.rowDesc}>{b.description}</div>}
+                    </div>
                   </div>
                 </label>
                 <select
@@ -261,7 +269,7 @@ export function BuiltinToolForm({ catalog, tools, onSave, workspaceDraft = false
       </div>
       <div style={S.footer}>
         <span style={S.status}>
-          {workspaceDraft ? `已启用 ${enabled.size} / ${catalog.length}` : `${enabled.size} of ${catalog.length} enabled`}
+          {workspaceDraft ? `已配置启用 ${enabled.size} / ${catalog.length}` : `${enabled.size} of ${catalog.length} configured on`}
           {dirty && (workspaceDraft ? ' · 待保存' : ' — unsaved')}
         </span>
         <button

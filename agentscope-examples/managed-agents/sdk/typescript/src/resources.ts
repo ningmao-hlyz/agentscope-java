@@ -76,6 +76,7 @@ interface WorkspaceSubagent {
   name: string;
   markdown: string;
   revision: string;
+  diagnostics?: { path: string; field: string; message: string }[];
 }
 
 function checkSubagentDraft(draft: WorkspaceSubagent) {

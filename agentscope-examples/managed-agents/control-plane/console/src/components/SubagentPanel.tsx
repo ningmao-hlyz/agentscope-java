@@ -251,12 +251,15 @@ function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: P
         else if (text === '[]') grants = [];
         else grants = text.split(',').map(tool => tool.trim()).filter(Boolean);
       }
+      const maxIters = form.maxIters.trim() ? Number(form.maxIters) : undefined;
+      if (maxIters !== undefined && !Number.isSafeInteger(maxIters))
+        throw new Error('Max iterations must be an integer. Use raw Markdown to save an unfinished value.');
       const req: SubagentUpsertRequest = {
         createOnly: isNew,
         expectedRevision: editing?.revision,
         description: form.description.trim(),
         model: form.model.trim() || undefined,
-        maxIters: form.maxIters.trim() ? parseInt(form.maxIters, 10) : undefined,
+        maxIters,
         tools: grants,
         workspaceMode: form.workspaceMode,
         workspacePath: form.workspaceMode === 'isolated' ? form.workspacePath.trim()
@@ -466,6 +469,7 @@ function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: P
               placeholder="Optional system prompt for this subagent. Not used when workspace path is set."
             />
           </div>
+          {editing?.diagnostics?.map(d => <p role="alert" key={d.field}>Managed · {d.path} ({d.field}) · {d.message}</p>)}
           {formErr && <div style={{ ...S.status, ...S.errText }}>{formErr}</div>}
           {formOk && <div style={{ ...S.status, ...S.ok }}>Saved</div>}
           {!readOnly && (
@@ -520,6 +524,7 @@ function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: P
               )}
             </div>
             <div style={S.cardDesc}>{item.description}</div>
+            {item.diagnostics?.map(d => <p role="alert" key={d.field}>Managed · {d.path} ({d.field}) · {d.message}</p>)}
             {item.tools && item.tools.length > 0 && (
               <div style={{ ...S.cardDesc, fontSize: '0.8rem', marginTop: 6, fontFamily: 'monospace' }}>
                 tools: {item.tools.join(', ')}

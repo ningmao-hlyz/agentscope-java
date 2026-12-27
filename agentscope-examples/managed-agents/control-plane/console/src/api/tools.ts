@@ -33,6 +33,7 @@ export interface ActiveTool {
   name: string;
   description?: string;
   source: 'built-in' | 'mcp' | string;
+  managedFileStatus?: string;
   policy?: ToolPermissionType;
 }
 
@@ -119,6 +120,16 @@ interface NamedBuiltin {
   policy: string;
 }
 
+// Earlier workspace drafts can contain Jackson-compatible string flags.
+function enabledFlag(value: unknown, fallback: boolean): boolean {
+  if (value == null) return fallback;
+  if (typeof value === 'string') {
+    const flag = value.trim();
+    return flag === '' || flag === 'null' ? fallback : flag.toLowerCase() === 'true';
+  }
+  return typeof value === 'number' ? value !== 0 : value === true;
+}
+
 function resolveBuiltin(tool: BuiltinToolInfo, tools?: AgentToolset[] | AgentToolset | null) {
   const groups = Array.isArray(tools) ? tools : tools ? [tools] : [];
   const matches: NamedBuiltin[] = [];
@@ -129,7 +140,7 @@ function resolveBuiltin(tool: BuiltinToolInfo, tools?: AgentToolset[] | AgentToo
   for (const [index, group] of groups.entries()) {
     if (group.type !== 'agent_toolset') continue;
     lastGroup = index;
-    defaultEnabled = group.defaultConfig?.enabled !== false;
+    defaultEnabled = enabledFlag(group.defaultConfig?.enabled, true);
     const policy = group.defaultConfig?.permissionPolicy?.type;
     // AgentSpecCodec carries the fallback forward, but named policies inherit their own group.
     fallbackPolicy = defaultEnabled ? policy ?? fallbackPolicy : 'deny';
@@ -138,7 +149,7 @@ function resolveBuiltin(tool: BuiltinToolInfo, tools?: AgentToolset[] | AgentToo
       if (config?.name && matchesBuiltin(tool, config.name)) {
         matches.push({
           config, location: { group: index, entry },
-          enabled: config.enabled ?? defaultEnabled, groupEnabled: defaultEnabled,
+          enabled: enabledFlag(config.enabled, defaultEnabled), groupEnabled: defaultEnabled,
           policy: config.permissionPolicy?.type ?? groupPolicy,
         });
       }
@@ -158,6 +169,20 @@ function resolveBuiltin(tool: BuiltinToolInfo, tools?: AgentToolset[] | AgentToo
 export function builtinSetting(tool: BuiltinToolInfo, tools?: AgentToolset | AgentToolset[]) {
   const { name, enabled, policy } = resolveBuiltin(tool, tools);
   return { name, enabled, policy };
+}
+
+/** Availability under the saved parent toolset, before any child grant. */
+export function managedFileStatus(tool: BuiltinToolInfo, tools?: AgentToolset[], language: 'en' | 'zh' = 'en'): string | undefined {
+  if (!tool.requiresExplicitEnable) return undefined;
+  const { matches, owner } = resolveBuiltin(tool, tools);
+  if (matches.length > 1) return language === 'zh' ? '不可用（同名工具配置重复）' : 'Unavailable (duplicate named entries)';
+  if (tools?.some(group => group.type === 'agent_toolset' && group.configs?.some(
+    e => e?.name === '*' && !enabledFlag(e.enabled, enabledFlag(group.defaultConfig?.enabled, true)),
+  ))) return language === 'zh' ? '不可用（通配规则已禁用）' : 'Unavailable (disabled by *)';
+  if (owner?.config.enabled !== true) return language === 'zh' ? '不可用（需要显式启用）' : 'Unavailable (requires explicit enable)';
+  if (owner.policy === 'always_ask') return language === 'zh' ? '可用（需审批）' : 'Available with approval';
+  if (owner.policy !== 'always_allow') return language === 'zh' ? '不可用（受权限策略限制）' : 'Unavailable (permission policy)';
+  return language === 'zh' ? '可用' : 'Available';
 }
 
 /** Apply each edit to its displayed snapshot, retaining group order and opaque fields. */
@@ -367,7 +392,7 @@ export function configuredActive(agent: AgentDefinition, builtins: BuiltinToolIn
   if (!issue) {
     for (const tool of builtins) {
       const { enabled, policy } = builtinSetting(tool, agent.tools);
-      if (enabled) tools.push({ name: tool.id, description: tool.description, source: 'built-in', policy });
+      if (enabled) tools.push({ name: tool.id, description: tool.description, source: 'built-in', policy, managedFileStatus: managedFileStatus(tool, agent.tools) });
     }
   }
 

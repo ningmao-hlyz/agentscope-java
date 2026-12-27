@@ -208,6 +208,7 @@ function SubagentEditor({ w, act, rawForm, initialPath = "" }: { w: ManagedWorks
               value={name}
               change={select}
             />
+            {draft?.diagnostics?.map(d => <p role="alert" key={d.field}>Managed · {d.path} ({d.field}) · {d.message}</p>)}
             <form
               key={name}
               ref={rawForm}
@@ -220,7 +221,7 @@ function SubagentEditor({ w, act, rawForm, initialPath = "" }: { w: ManagedWorks
                       str(data, "markdown"),
                       name ? { expectedRevision: draft?.revision ?? "" } : { createOnly: true },
                     ),
-                  "子 Agent 已保存，请发布并应用",
+                  "子 Agent 草稿已保存",
                 ),
               )}
             >
@@ -238,7 +239,6 @@ function SubagentEditor({ w, act, rawForm, initialPath = "" }: { w: ManagedWorks
                   draft?.markdown ?? "---\ndescription: 检查任务结果并请求确认\ntools: [request_review]\n---\n核对任务结果，必要时调用 request_review 请用户确认。"
                 }
                 rows={8}
-                required
               />
               <p>
                 工具权限按 tools
@@ -324,13 +324,13 @@ function DraftEditor({
                     if (skill)
                       await w.putSkill(key, str(f, "markdown"));
                     else if (childName)
-                      await w.putSubagent(
+                      return w.putSubagent(
                         childName,
                         str(f, "markdown"),
                         path ? { expectedRevision: doc.revision ?? "" } : { createOnly: true },
                       );
                     else await writeWorkspaceFile(w.id, key, str(f, "markdown"), doc.revision);
-                  }, "已保存到工作区草稿，请发布并应用到 Agent"),
+                  }, "已保存到工作区草稿"),
                 )}
               >
                 <label>
@@ -568,12 +568,18 @@ export function AgentResources({
       ...previous.filter(b => b.workspace !== backup.workspace || b.path !== path || b.subagent !== backup.subagent || b.markdown !== backup.markdown),
     ]);
   }, []);
+  const [savedDiagnostic, setSavedDiagnostic] = useState<{ workspace?: string; text: string }>();
   function fileAction(act: Action): Action {
     return (task, note) => {
       const opened = openedForm.current;
       act(async () => {
         try {
-          await task();
+          const result = await task();
+          const diagnostics = (result as Awaited<ReturnType<ManagedWorkspace["subagentDrafts"]>>[number] | undefined)?.diagnostics;
+          setSavedDiagnostic(diagnostics?.length ? {
+            workspace: opened?.form.dataset.workspace,
+            text: diagnostics.map(d => `${d.path} (${d.field}) · ${d.message}`).join("\n"),
+          } : undefined);
           if (openedForm.current === opened) openedForm.current = undefined;
         } catch (e) {
           if (!(e instanceof Fault || e instanceof ApiError) || e.status !== 409) throw e;
@@ -744,6 +750,9 @@ export function AgentResources({
                       <p>
                         保存只更新草稿。发布并应用后，新版 Agent 会使用整个工作区。
                       </p>
+                      {savedDiagnostic && savedDiagnostic.workspace === selected && (
+                        <p role="alert">已保存的草稿有 Managed 诊断 · {savedDiagnostic.text}</p>
+                      )}
                       {!!d.workspaceBinding?.overrides?.length && (
                         <p>
                           保留 Agent 自定义项 ·{" "}

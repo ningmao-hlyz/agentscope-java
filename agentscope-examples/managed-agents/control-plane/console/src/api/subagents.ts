@@ -29,6 +29,7 @@ export interface SubagentInfo {
   revision?: string;
   inlineBody?: string;
   parseError?: string;
+  diagnostics?: { path: string; field: string; message: string }[];
   sourceAgentId?: string;
 }
 

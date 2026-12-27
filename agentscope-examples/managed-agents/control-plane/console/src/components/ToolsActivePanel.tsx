@@ -214,6 +214,7 @@ export default function ToolsActivePanel({
                   )}
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={S.cardName}>{t.name}</div>
+                    {t.managedFileStatus && <div style={S.cardDesc}>Managed · {t.managedFileStatus}</div>}
                     {t.description && <div style={S.cardDesc}>{t.description}</div>}
                   </div>
                   {!readOnly && t.source === 'built-in' && (

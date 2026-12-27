@@ -231,7 +231,7 @@ test('Agent resource editor uses catalog metadata and the opened workspace draft
   const writes: unknown[] = [];
   await page.route('**/api/toolsets/builtin', route => route.fulfill({ json: [
     { id: 'stat', harnessName: 'sandbox_stat', group: 'filesystem' },
-    { id: 'new_workspace_tool', requiresExplicitEnable: true, group: 'workspace' },
+    { id: 'new_workspace_tool', requiresExplicitEnable: true, group: 'workspace', description: 'Read files' },
     { id: 'memory_only', group: 'memory' },
   ] }));
   await page.route('**/api/workspaces/pack/files', route => route.fulfill({ json: { files: [] } }));
@@ -256,6 +256,7 @@ test('Agent resource editor uses catalog metadata and the opened workspace draft
   await expect(stat).toBeChecked();
   await expect(dialog.getByRole('combobox', { name: 'stat 权限' })).toHaveValue('deny');
   await expect(optIn).not.toBeChecked();
+  await expect(optIn).toHaveAccessibleDescription('Managed（已保存） · 不可用（需要显式启用） Read files');
   await expect(dialog.getByText('memory_only')).toHaveCount(0);
   await stat.uncheck();
   await stat.check();
@@ -267,6 +268,7 @@ test('Agent resource editor uses catalog metadata and the opened workspace draft
   expect(writes).toEqual([{ tools: expected, mcpServers, expectedVersion: 8 }]);
   await summary.click();
   await expect(optIn).toBeChecked();
+  await expect(optIn).toHaveAccessibleDescription('Managed（已保存） · 可用 Read files');
   await expect(save).toBeDisabled();
   version++; // Another editor advances the draft after the form opens.
   await stat.uncheck();
@@ -452,7 +454,7 @@ test('a new child draft restores its editable name when returning to the tab', a
   await expect(backup).toHaveValue(markdown);
   await definition.fill(await backup.inputValue());
   await dialog.getByRole('button', { name: '保存子 Agent' }).click();
-  await expect(dialog.getByRole('status')).toContainText('子 Agent 已保存');
+  await expect(dialog.getByRole('status')).toHaveText('子 Agent 草稿已保存');
   expect(writes).toEqual([{ markdown, createOnly: true }]);
 });
 

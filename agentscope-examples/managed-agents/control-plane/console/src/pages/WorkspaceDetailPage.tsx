@@ -48,7 +48,7 @@ import {
   WorkspaceTools,
   BuiltinToolCatalogEntry,
 } from '../api/workspaces';
-import { builtinConfigChanges, builtinSetting, patchBuiltinConfigs } from '../api/tools';
+import { builtinConfigChanges, builtinSetting, managedFileStatus, patchBuiltinConfigs } from '../api/tools';
 import McpConnectionsEditor from '../components/McpConnectionsEditor';
 import { AgentToolset, McpServerSpec } from '../api/agents';
 import type { WorkspaceSkillInfo } from '../api/skills';
@@ -565,6 +565,7 @@ function WorkspaceDetail({ id }: { id: string }) {
                     <input type="checkbox" checked={on} disabled={!canEdit || !draft} onChange={() => toggleTool(t)} />
                     <span>
                       <strong>{t.id}</strong>
+                      {t.requiresExplicitEnable && <span> · Managed (saved) · {managedFileStatus(t, tools)}</span>}
                       <span style={{ color: '#94a3b8', marginLeft: 8 }}>{t.group}</span>
                       <div style={{ color: '#64748b', fontSize: '0.85rem' }}>{t.description}</div>
                     </span>

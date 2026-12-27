@@ -18,9 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/gin-gonic/gin"
-	"gopkg.in/yaml.v3"
 	"io"
-	"path"
 	"regexp"
 	"strings"
 )
@@ -41,16 +39,19 @@ func freezeManagedWorkspaceChildren(resolved gin.H) error {
 	// sibling markdown in both files and definitionFiles, in addition to the
 	// top-level projection. Copying those per child would grow quadratically.
 	common := map[string]any{}
+	childFiles := map[string]string{}
 	for filename, value := range files {
 		if !strings.HasPrefix(filename, "subagents/") {
 			common[filename] = value
+			continue
 		}
+		content, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("%s: child definition must be text", filename)
+		}
+		childFiles[filename] = content
 	}
-	count := len(files) - len(common)
-	if count > 64 {
-		return fmt.Errorf("at most 64 child definitions are allowed")
-	}
-	if count == 0 {
+	if len(childFiles) == 0 {
 		resolved["childAgents"] = children
 		return nil
 	}
@@ -72,66 +73,22 @@ func freezeManagedWorkspaceChildren(resolved gin.H) error {
 	if err != nil {
 		return err
 	}
-	namePattern := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-	for filename, value := range files {
-		if !strings.HasPrefix(filename, "subagents/") {
-			continue
-		}
-		name := strings.TrimSuffix(strings.TrimPrefix(filename, "subagents/"), ".md")
-		if !strings.HasSuffix(filename, ".md") || !namePattern.MatchString(name) || path.Base(filename) != name+".md" {
-			return fmt.Errorf("invalid child definition path %q", filename)
-		}
-		text, ok := value.(string)
-		if !ok {
-			return fmt.Errorf("child definition must be text")
-		}
-		text = strings.ReplaceAll(text, "\r\n", "\n")
-		if !strings.HasPrefix(text, "---\n") {
-			return fmt.Errorf("child %s requires YAML frontmatter", name)
-		}
-		parts := strings.SplitN(text[4:], "\n---", 2)
-		if len(parts) != 2 || parts[1] != "" && !strings.HasPrefix(parts[1], "\n") {
-			return fmt.Errorf("invalid child frontmatter")
-		}
-		var config struct {
-			Description string    `yaml:"description"`
-			Model       string    `yaml:"model"`
-			MaxIters    *int      `yaml:"maxIters"`
-			Tools       *[]string `yaml:"tools"`
-			Workspace   struct {
-				Mode string `yaml:"mode"`
-				Path string `yaml:"path"`
-			} `yaml:"workspace"`
-		}
-		decoder := yaml.NewDecoder(strings.NewReader(parts[0]))
-		decoder.KnownFields(true)
-		if err = decoder.Decode(&config); err != nil {
-			return fmt.Errorf("child %s: %w", name, err)
-		}
-		var extra any
-		if decoder.Decode(&extra) != io.EOF {
-			return fmt.Errorf("one child YAML document required")
-		}
-		if config.MaxIters != nil && (*config.MaxIters < 1 || *config.MaxIters > 10000) {
-			return fmt.Errorf("invalid child maxIters")
-		}
-		mode := config.Workspace.Mode
-		if mode == "" {
-			mode = "isolated"
-		}
-		if mode != "isolated" && mode != "shared" || config.Workspace.Path != "" {
-			return fmt.Errorf("child workspace supports isolated/shared without host paths")
-		}
+	team, _ := parent["teamwork"].(bool)
+	definitions, err := managedChildren(childFiles, snapshot, team)
+	if err != nil {
+		return err
+	}
+	for name, config := range definitions {
 		var child map[string]any
 		_ = json.Unmarshal(raw, &child)
-		child["workspaceMode"] = mode
+		child["workspaceMode"] = config.Workspace.Mode
 		spec := child["agentSnapshot"].(map[string]any)
-		spec["name"], spec["description"], spec["system"] = name, config.Description, strings.TrimSpace(parts[1])
+		spec["name"], spec["description"], spec["system"] = name, config.Description, config.body
 		if config.Model != "" {
 			spec["model"] = config.Model
 		}
 		if config.MaxIters != nil {
-			spec["maxIters"] = *config.MaxIters
+			spec["maxIters"] = int(*config.MaxIters)
 		}
 		delete(spec, "multiagent")
 		child["session"].(map[string]any)["agentOverridesJson"] = nil
