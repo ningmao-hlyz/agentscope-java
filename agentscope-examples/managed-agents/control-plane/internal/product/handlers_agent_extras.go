@@ -125,7 +125,11 @@ func (s *Server) listWorkspaceSkills(c *gin.Context) {
 		return
 	}
 	scopeType, scopeID := a.resolveDefinitionScope()
-	files, _ := s.listWorkspaceFileContents(c.Request.Context(), owner, scopeType, scopeID, "skills")
+	files, err := s.listWorkspaceFileContents(c.Request.Context(), owner, scopeType, scopeID, "skills")
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
 	list := []gin.H{}
 	seen := map[string]bool{}
 	for path, content := range files {
@@ -147,11 +151,20 @@ func (s *Server) listWorkspaceSkills(c *gin.Context) {
 		list = append(list, info)
 	}
 	if len(list) == 0 {
+		deleted, err := s.listWorkspaceFilePaths(c.Request.Context(), owner, deletedDraftScope(scopeType), scopeID, "skills")
+		if err != nil {
+			writeErr(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		removed := make(map[string]bool, len(deleted))
+		for _, path := range deleted {
+			removed[path] = true
+		}
 		dir := filepath.Join(ws, "skills")
 		entries, err := os.ReadDir(dir)
 		if err == nil {
 			for _, e := range entries {
-				if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || removed["skills/"+e.Name()+"/SKILL.md"] {
 					continue
 				}
 				skillPath := filepath.Join(dir, e.Name())
@@ -184,18 +197,21 @@ func (s *Server) getWorkspaceSkill(c *gin.Context) {
 		return
 	}
 	scopeType, scopeID := a.resolveDefinitionScope()
-	md, ok, _ := s.getWorkspaceFile(c.Request.Context(), owner, scopeType, scopeID, "skills/"+name+"/SKILL.md")
-	resources := map[string]string{}
-	if ok {
-		files, _ := s.listWorkspaceFileContents(c.Request.Context(), owner, scopeType, scopeID, "skills/"+name)
-		for path, content := range files {
-			rel := strings.TrimPrefix(path, "skills/"+name+"/")
-			if rel == "" || rel == "SKILL.md" || rel == marketplaceMetadataFile || rel == path {
-				continue
-			}
-			resources[rel] = content
+	md, resources, ok, err := s.skillDraftContent(c.Request.Context(), owner, scopeType, scopeID, name)
+	if err != nil {
+		writeErr(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !ok {
+		_, removed, err := s.getWorkspaceFile(c.Request.Context(), owner, deletedDraftScope(scopeType), scopeID, "skills/"+name+"/SKILL.md")
+		if err != nil {
+			writeErr(c, http.StatusInternalServerError, err.Error())
+			return
 		}
-	} else {
+		if removed {
+			writeErr(c, http.StatusNotFound, "skill not found")
+			return
+		}
 		dir := skillDir(ws, name)
 		b, rerr := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 		if rerr != nil {
@@ -234,66 +250,30 @@ func (s *Server) getWorkspaceSkill(c *gin.Context) {
 func (s *Server) putWorkspaceSkill(c *gin.Context) {
 	owner := currentResourceOwner(c)
 	agentID := c.Param("id")
-	a, err := s.loadAgent(c.Request.Context(), owner, agentID)
+	ws, a, err := s.resolveAgentWorkspace(c.Request.Context(), owner, agentID)
 	if err != nil {
 		writeErr(c, http.StatusNotFound, "agent not found")
-		return
-	}
-	ws, _, err := s.resolveAgentWorkspace(c.Request.Context(), owner, agentID)
-	if err != nil {
-		writeErr(c, http.StatusNotFound, "agent not found")
-		return
-	}
-	name := c.Param("name")
-	if strings.Contains(name, "..") || name == "" {
-		writeErr(c, http.StatusBadRequest, "invalid name")
-		return
-	}
-	var req struct {
-		Markdown  string            `json:"markdown"`
-		Resources map[string]string `json:"resources"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		writeErr(c, http.StatusBadRequest, "invalid body")
 		return
 	}
 	scopeType, scopeID := a.resolveDefinitionScope()
-	if err := s.putWorkspaceFile(c.Request.Context(), owner, scopeType, scopeID,
-		"skills/"+name+"/SKILL.md", req.Markdown, ws); err != nil {
-		writeErr(c, http.StatusInternalServerError, err.Error())
+	if !s.editCustomSkill(c, owner, scopeType, scopeID, ws) {
 		return
 	}
-	for rel, content := range req.Resources {
-		relClean, err := cleanRelPath(rel)
-		if err != nil || relClean == "" || relClean == "SKILL.md" || relClean == marketplaceMetadataFile {
-			continue
-		}
-		_ = s.putWorkspaceFile(c.Request.Context(), owner, scopeType, scopeID,
-			"skills/"+name+"/"+relClean, content, ws)
-	}
-	c.JSON(http.StatusOK, skillInfoFromDir(skillDir(ws, name), name))
+	c.JSON(http.StatusOK, skillInfoFromDir(skillDir(ws, c.Param("name")), c.Param("name")))
 }
 
 func (s *Server) deleteWorkspaceSkill(c *gin.Context) {
 	owner := currentResourceOwner(c)
 	agentID := c.Param("id")
-	a, err := s.loadAgent(c.Request.Context(), owner, agentID)
+	ws, a, err := s.resolveAgentWorkspace(c.Request.Context(), owner, agentID)
 	if err != nil {
 		writeErr(c, http.StatusNotFound, "agent not found")
-		return
-	}
-	ws, _, err := s.resolveAgentWorkspace(c.Request.Context(), owner, agentID)
-	if err != nil {
-		writeErr(c, http.StatusNotFound, "agent not found")
-		return
-	}
-	name := c.Param("name")
-	if strings.Contains(name, "..") || name == "" {
-		writeErr(c, http.StatusBadRequest, "invalid name")
 		return
 	}
 	scopeType, scopeID := a.resolveDefinitionScope()
-	_ = s.deleteWorkspaceFilePrefix(c.Request.Context(), owner, scopeType, scopeID, "skills/"+name, ws)
+	if !s.editCustomSkill(c, owner, scopeType, scopeID, ws) {
+		return
+	}
 	c.Status(http.StatusNoContent)
 }
 

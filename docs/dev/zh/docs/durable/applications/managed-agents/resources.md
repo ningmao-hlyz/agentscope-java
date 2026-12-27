@@ -41,6 +41,8 @@ tools/managed-native.sh cli workspace revisions
 
 `SKILL.md` 的 YAML 头需要 `name: review` 和 `description`。新增 MCP 服务默认每次调用前询问用户。托管环境中的命令和文件权限可在工作区的沙箱工具权限中单独设置。
 
+保存自定义 Skill 时，正文与本次提供的配套文件在同一个事务中提交。未随请求提交的配套文件保留原内容。若 PostgreSQL 拒绝其中一个文件，仍可读取此前的草稿和发布版本。
+
 在控制台中编辑工具或 MCP 连接时，编辑器使用打开时的工作区或 Agent 定义版本。保存前若配置已变更，请重新打开连接并核对最新设置。
 
 编辑自定义子 Agent 定义时，先通过 `GET /api/workspaces/{id}/subagents` 取得 `markdown` 原文和 `revision`。向 `PUT /api/workspaces/{id}/subagents/{name}` 提交含 `markdown` 和 `expectedRevision` 的 JSON。新建时使用 `createOnly: true`。响应会返回保存的原文与版本。删除已审阅的版本时，在同一路由调用 `DELETE` 并附上 `?expectedRevision=...`。若遇版本冲突，重新读取定义并核对他人的更改后再提交。
@@ -48,6 +50,8 @@ tools/managed-native.sh cli workspace revisions
 子 Agent 编辑器保留原始 Markdown，也可以保存未完成的草稿。诊断会指出 Managed 执行需要修正的文件和字段。工作区可以发布含有该草稿的通用版本。将它应用到 Managed Agent 时，子 Agent 定义必须符合父 Agent 的实际工具配置才能推进 Agent 版本。
 
 通过 `GET /api/workspaces/{id}/file?path=AGENTS.md` 读取工作区草稿文件时，请保留与正文一同返回的 `revision`。编辑时在 PUT 正文中传入 `expectedRevision`。删除时将它放入 DELETE 查询参数。创建缺失文件时使用 `createOnly: true`。条件 PUT 成功后返回新版本。条件过期时返回 HTTP 409。使用条件编辑前请升级所有控制面副本，旧服务可能忽略条件。
+
+移动或删除私有 Agent 的文本文件或目录后，下一次发布会使用更新后的路径。已发布版本保留原文件。二进制附件只保存在接收上传的副本上。
 
 草稿以 PostgreSQL 中的提交为准。若 API 返回 `draft committed; local mirror update failed`，请先通过 API 回读已提交的正文和版本，再决定是否重试。
 
