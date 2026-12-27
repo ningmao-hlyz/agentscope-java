@@ -272,6 +272,14 @@ func TestPrivateWorkspaceNamespace(t *testing.T) {
 			t.Fatal(snapshot)
 		}
 	})
+	t.Run("remote descendants mask a local file but not its sibling", func(t *testing.T) {
+		writeDisk(t, diskA, "project-copy", "old local file")
+		writeDisk(t, diskA, "project-copy2", "local sibling")
+		put(t, rb, "project-copy/notes.md", "published draft")
+		read(t, ra, "project-copy", "", 404)
+		read(t, ra, "project-copy/notes.md", "published draft", 200)
+		read(t, ra, "project-copy2", "local sibling", 200)
+	})
 	t.Run("reuse masked file as a directory", func(t *testing.T) {
 		put(t, ra, "brief.md", "v1")
 		move(t, rb, "brief.md", "revised.md", 204)
