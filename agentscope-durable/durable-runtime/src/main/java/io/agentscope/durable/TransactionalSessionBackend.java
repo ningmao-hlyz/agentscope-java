@@ -107,6 +107,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -120,6 +121,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -908,6 +910,10 @@ public final class TransactionalSessionBackend implements SessionBackend {
 
             public JsonNode get(String part) {
                 return tx.get(prefix + part);
+            }
+
+            public void prefetch(List<String> parts) {
+                tx.prefetch(parts.stream().map(part -> prefix + part).toList());
             }
 
             public void put(String part, JsonNode value) {
@@ -4271,17 +4277,34 @@ public final class TransactionalSessionBackend implements SessionBackend {
     @Override
     public SessionResources.Snapshot resourceSnapshot(
             Lease lease, SessionResources.Version requested) {
-        return snapshot(lease, requested, null);
+        return snapshot(lease, requested, null, null);
     }
 
     @Override
     public SessionResources.Snapshot resourceSnapshot(
             Lease lease, SessionResources.Version requested, List<String> namespace) {
-        return snapshot(lease, requested, SessionResources.Request.checkedNamespace(namespace));
+        return snapshot(
+                lease, requested, SessionResources.Request.checkedNamespace(namespace), null);
+    }
+
+    @Override
+    public Function<List<String>, SessionResources.Snapshot> pinnedResourceSnapshots(
+            Lease lease, SessionResources.Version version) {
+        Objects.requireNonNull(version);
+        var history = new PinnedHistory();
+        return namespace ->
+                snapshot(
+                        lease,
+                        version,
+                        SessionResources.Request.checkedNamespace(namespace),
+                        history);
     }
 
     private SessionResources.Snapshot snapshot(
-            Lease lease, SessionResources.Version requested, List<String> namespace) {
+            Lease lease,
+            SessionResources.Version requested,
+            List<String> namespace,
+            PinnedHistory history) {
         var stored =
                 inspect(
                         lease.thread(),
@@ -4298,7 +4321,10 @@ public final class TransactionalSessionBackend implements SessionBackend {
                                         "Resource snapshot is ahead of the Thread");
                             if (requested != null && !requested.equals(current))
                                 return new SessionResources.Snapshot(
-                                        requested, historicalResources(s, requested, namespace));
+                                        requested,
+                                        history == null
+                                                ? historicalResources(s, requested, namespace, null)
+                                                : history.read(s, requested, namespace));
                             var values = new ArrayList<SessionResources.Value>();
                             String prefix =
                                     namespace == null ? "resource:" : resourcePrefix(namespace);
@@ -4321,8 +4347,77 @@ public final class TransactionalSessionBackend implements SessionBackend {
                         .toList());
     }
 
+    private static final int RESOURCE_PAGE_SIZE = 256;
+
+    // Bound both resource keys and namespace components (each validated at up to 256 characters).
+    // Charge new entries throughout replay, including reinsertions after deletion.
+    private static final class HistoryIndex {
+        private int remaining = 1024;
+        private Map<List<String>, Map<String, String>> parts = new HashMap<>();
+
+        void record(ResourceChange entry, String part, boolean deleted) {
+            var keys = parts.get(entry.namespace());
+            if (deleted) {
+                if (keys != null) keys.remove(entry.key());
+                return;
+            }
+            if (keys == null) {
+                remaining -= 1 + entry.namespace().size();
+                keys = new LinkedHashMap<>();
+                parts.put(entry.namespace(), keys);
+            }
+            if (keys.put(entry.key(), part) == null && --remaining < 0) parts = null;
+        }
+    }
+
+    private static final class PinnedHistory {
+        private final AtomicBoolean builderClaimed = new AtomicBoolean();
+        private volatile HistoryIndex index;
+
+        List<SessionResources.Value> read(
+                State state, SessionResources.Version version, List<String> namespace) {
+            var cached = index;
+            if (cached == null && builderClaimed.compareAndSet(false, true)) {
+                var candidate = new HistoryIndex();
+                try {
+                    var values = historicalResources(state, version, namespace, candidate);
+                    index = candidate;
+                    return values;
+                } finally {
+                    // Retry a failed build unless the view already exceeded the index budget.
+                    if (candidate.parts == null) index = candidate;
+                    if (index == null) builderClaimed.set(false);
+                }
+            }
+            // The transaction already owns a connection. Never wait for the builder here.
+            var selected =
+                    cached == null || cached.parts == null
+                            ? null
+                            : cached.parts.getOrDefault(namespace, Map.of());
+            if (selected == null) return historicalResources(state, version, namespace, null);
+            var keys = List.copyOf(selected.values());
+            var values = new ArrayList<SessionResources.Value>(keys.size());
+            for (int start = 0; start < keys.size(); start += RESOURCE_PAGE_SIZE) {
+                var batch = keys.subList(start, Math.min(start + RESOURCE_PAGE_SIZE, keys.size()));
+                state.threadTx.prefetch(batch);
+                for (var key : batch) {
+                    var stored = state.threadTx.get(key);
+                    if (stored == null || stored.isNull())
+                        throw error(
+                                DurableException.Code.INCOMPATIBLE,
+                                "Resource history is incomplete");
+                    values.add(DurableJson.convert(stored, SessionResources.Value.class));
+                }
+            }
+            return values;
+        }
+    }
+
     private static List<SessionResources.Value> historicalResources(
-            State state, SessionResources.Version version, List<String> namespace) {
+            State state,
+            SessionResources.Version version,
+            List<String> namespace,
+            HistoryIndex index) {
         var values = new LinkedHashMap<String, SessionResources.Value>();
         String prefix = "resource-history:" + version.branch() + ":";
         String after = null;
@@ -4330,7 +4425,9 @@ public final class TransactionalSessionBackend implements SessionBackend {
         while (position < version.position()) {
             var page =
                     state.threadTx.parts(
-                            prefix, after, (int) Math.min(256, version.position() - position));
+                            prefix,
+                            after,
+                            (int) Math.min(RESOURCE_PAGE_SIZE, version.position() - position));
             if (page.isEmpty())
                 throw error(DurableException.Code.INCOMPATIBLE, "Resource history is incomplete");
             for (var part : page) {
@@ -4340,9 +4437,14 @@ public final class TransactionalSessionBackend implements SessionBackend {
                             "Resource history is discontinuous");
                 after = part.key();
                 var entry = DurableJson.convert(part.value(), ResourceChange.class);
+                boolean deleted = entry.value() == null || entry.value().isNull();
+                if (index != null) {
+                    index.record(entry, part.key(), deleted);
+                    if (index.parts == null) index = null;
+                }
                 if (namespace != null && !namespace.equals(entry.namespace())) continue;
                 var key = resourceKey(entry.namespace(), entry.key());
-                if (entry.value() == null || entry.value().isNull()) values.remove(key);
+                if (deleted) values.remove(key);
                 else
                     values.put(
                             key,
@@ -4367,6 +4469,7 @@ public final class TransactionalSessionBackend implements SessionBackend {
                                     s,
                                     new SessionResources.Version(
                                             checkpoint.branch(), checkpoint.resourcePosition()),
+                                    null,
                                     null);
                         });
         return values.stream().map(value -> hydrateResource(session.session(), value)).toList();

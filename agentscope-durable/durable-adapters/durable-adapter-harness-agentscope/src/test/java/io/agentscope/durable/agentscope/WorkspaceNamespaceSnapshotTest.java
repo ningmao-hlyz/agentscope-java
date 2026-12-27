@@ -23,7 +23,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -44,16 +50,21 @@ import io.agentscope.durable.TransactionalSessionBackend;
 import io.agentscope.durable.Wakeups;
 import io.agentscope.durable.store.ObjectStore;
 import io.agentscope.durable.store.RecordObjectStore;
+import io.agentscope.durable.store.RecordStore;
 import io.agentscope.extensions.durable.jdbc.JdbcRecordStore;
 import io.agentscope.harness.agent.filesystem.remote.RemoteFilesystem;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -248,7 +259,9 @@ class WorkspaceNamespaceSnapshotTest {
 
     @Test
     void recoveredSnapshotKeepsItsNamespacePagesAndBranchAfterLeaseReplacement() {
-        var records = JdbcRecordStore.sqlite(directory.resolve("history.db"));
+        var pages = new AtomicInteger();
+        var records =
+                countHistoryPages(JdbcRecordStore.sqlite(directory.resolve("history.db")), pages);
         try (var backend = new TransactionalSessionBackend(records)) {
             var first = start(backend);
             var live = new DurableWorkspaceStore(first);
@@ -292,6 +305,11 @@ class WorkspaceNamespaceSnapshotTest {
                                             return null;
                                         });
                     });
+            assertEquals(2, pages.get(), "Both namespaces share the 256-row page and its tail");
+            var otherView = recovered.pinnedResourceSnapshots(pin.version());
+            assertEquals(1, otherView.apply(child).values().size());
+            assertEquals(257, otherView.apply(WORKSPACE).values().size());
+            assertEquals(4, pages.get());
             assertNotNull(store.get(WORKSPACE, "later"));
             assertNull(store.get(WORKSPACE, "dir/0"));
             assertEquals(
@@ -309,6 +327,177 @@ class WorkspaceNamespaceSnapshotTest {
                                     DurableException.class,
                                     () -> backend.resourceSnapshot(lease, foreign, WORKSPACE))
                             .code());
+        }
+    }
+
+    private static RecordStore countHistoryPages(RecordStore jdbc, AtomicInteger pages) {
+        return countHistoryPages(jdbc, pages, () -> {});
+    }
+
+    private static RecordStore countHistoryPages(
+            RecordStore jdbc, AtomicInteger pages, Runnable beforeFirstPage) {
+        var records = mock(RecordStore.class, delegatesTo(jdbc));
+        Function<RecordStore.Transaction, RecordStore.Transaction> instrument =
+                tx -> {
+                    var counted = mock(RecordStore.Transaction.class, delegatesTo(tx));
+                    doAnswer(
+                                    scan -> {
+                                        if (pages.incrementAndGet() == 1) beforeFirstPage.run();
+                                        return tx.parts(
+                                                scan.getArgument(0),
+                                                scan.getArgument(1),
+                                                scan.getArgument(2));
+                                    })
+                            .when(counted)
+                            .parts(contains("resource-history:"), nullable(String.class), anyInt());
+                    doAnswer(
+                                    fetch -> {
+                                        List<String> keys = fetch.getArgument(0);
+                                        assertTrue(
+                                                keys.size() <= 256,
+                                                "history prefetch exceeds the storage batch size");
+                                        tx.prefetch(keys);
+                                        return null;
+                                    })
+                            .when(counted)
+                            .prefetch(anyList());
+                    return counted;
+                };
+        doAnswer(
+                        call -> {
+                            Function<RecordStore.Transaction, Object> read = call.getArgument(1);
+                            return jdbc.snapshot(call.getArgument(0), instrument.andThen(read));
+                        })
+                .when(records)
+                .snapshot(anyString(), any());
+        return records;
+    }
+
+    @Test
+    void siblingReadFinishesWhileAnotherConnectionBuildsTheHistoryIndex() throws Exception {
+        var pages = new AtomicInteger();
+        var started = new CompletableFuture<Void>();
+        var resume = new CompletableFuture<Void>();
+        var records =
+                countHistoryPages(
+                        JdbcRecordStore.sqlite(directory.resolve("concurrent.db")),
+                        pages,
+                        () -> {
+                            started.complete(null);
+                            resume.orTimeout(10, TimeUnit.SECONDS).join();
+                        });
+        try (var backend = new TransactionalSessionBackend(records)) {
+            var context = start(backend);
+            var writer = new DurableWorkspaceStore(context);
+            writer.put(WORKSPACE, "key", Map.of("v", 1));
+            var version = context.resourceSnapshot(null, List.of()).version();
+            writer.delete(WORKSPACE, "key");
+            var reader = context.pinnedResourceSnapshots(version);
+            var first = CompletableFuture.supplyAsync(() -> reader.apply(WORKSPACE));
+            try {
+                started.get(10, TimeUnit.SECONDS);
+                assertTrue(reader.apply(List.of("other")).values().isEmpty());
+            } finally {
+                resume.complete(null);
+            }
+            assertEquals(first.get(10, TimeUnit.SECONDS), reader.apply(WORKSPACE));
+            assertEquals(2, pages.get());
+        }
+    }
+
+    @Test
+    void oversizedHistoryKeepsReplayingTheEntireRequestedNamespace() {
+        var pages = new AtomicInteger();
+        var records =
+                countHistoryPages(JdbcRecordStore.sqlite(directory.resolve("sparse.db")), pages);
+        try (var backend = new TransactionalSessionBackend(records)) {
+            var context = start(backend);
+            var writer = new DurableWorkspaceStore(context);
+            writer.put(WORKSPACE, "before", Map.of("v", 1));
+            writer.put(WORKSPACE, "deleted", Map.of());
+            for (int i = 0; i < 64; i++) {
+                writer.put(Collections.nCopies(32, "group-" + i), "unused", Map.of());
+            }
+            writer.delete(WORKSPACE, "deleted");
+            writer.put(WORKSPACE, "before", Map.of("v", 2));
+            writer.put(WORKSPACE, "after", Map.of("v", 3));
+            var pin = context.resourceSnapshot(null, List.of()).version();
+            writer.delete(WORKSPACE, "after");
+            var expected = context.resourceSnapshot(pin, WORKSPACE);
+            assertEquals(
+                    List.of("before", "after"),
+                    expected.values().stream().map(SessionResources.Value::key).toList());
+            pages.set(0);
+            var reader = context.pinnedResourceSnapshots(pin);
+            assertEquals(expected, reader.apply(WORKSPACE));
+            assertTrue(reader.apply(List.of("absent")).values().isEmpty());
+            assertEquals(expected, reader.apply(WORKSPACE));
+            assertEquals(3, pages.get(), "oversized views keep using namespace-scoped replay");
+        }
+    }
+
+    @Test
+    void concurrentPinnedReadsHydrateOnlySelectedBodiesAndRecheckOwnership() throws Exception {
+        var pages = new AtomicInteger();
+        var records =
+                countHistoryPages(JdbcRecordStore.sqlite(directory.resolve("shared.db")), pages);
+        var storage = new RecordObjectStore(records);
+        var objects = mock(ObjectStore.class, delegatesTo(storage));
+        try (var backend = new TransactionalSessionBackend(records, objects)) {
+            var context = start(backend);
+            var writer = new DurableWorkspaceStore(context);
+            var child = List.of("workspace", "child");
+            writer.put(WORKSPACE, "key", Map.of("content", BODY));
+            writer.put(child, "key", Map.of("content", "older"));
+            writer.put(child, "next", Map.of("content", "next"));
+            writer.delete(child, "key");
+            writer.put(child, "key", Map.of("content", BODY + " child"));
+            writer.put(child, "next", Map.of("content", "updated"));
+            writer.put(List.of("unused"), "file", Map.of("content", BODY + " unused"));
+            var version = context.resourceSnapshot(null, List.of()).version();
+            var reader = context.pinnedResourceSnapshots(version);
+            assertTrue(reader.apply(List.of()).values().isEmpty());
+            assertEquals(0, pages.get());
+            writer.delete(child, "key");
+
+            assertTrue(reader.apply(List.of()).values().isEmpty());
+            assertEquals(1, pages.get());
+
+            // The two namespace bodies must be readable concurrently outside the history scan.
+            var reading = new CountDownLatch(2);
+            doAnswer(
+                            call -> {
+                                reading.countDown();
+                                assertTrue(reading.await(10, TimeUnit.SECONDS));
+                                return storage.read(call.getArgument(0));
+                            })
+                    .when(objects)
+                    .read(any());
+            var root = CompletableFuture.supplyAsync(() -> reader.apply(WORKSPACE));
+            var selected = reader.apply(child);
+            assertEquals(
+                    BODY,
+                    root.get(10, TimeUnit.SECONDS).values().get(0).value().get("content").asText());
+            assertEquals(
+                    List.of("next", "key"),
+                    selected.values().stream().map(SessionResources.Value::key).toList());
+            assertEquals("updated", selected.values().get(0).value().get("content").asText());
+            assertEquals(BODY + " child", selected.values().get(1).value().get("content").asText());
+            assertEquals(1, pages.get());
+            verify(objects, times(2)).read(any());
+
+            var stopped = new HarnessContext(backend, context.lease(), new AtomicBoolean());
+            var stoppedReader = stopped.pinnedResourceSnapshots(version);
+            assertTrue(stoppedReader.apply(List.of()).values().isEmpty());
+            stopped.stop();
+            assertEquals(
+                    DurableException.Code.FENCED,
+                    assertThrows(DurableException.class, () -> stoppedReader.apply(child)).code());
+            backend.release(context.lease(), Duration.ZERO);
+            assertEquals(
+                    DurableException.Code.FENCED,
+                    assertThrows(DurableException.class, () -> reader.apply(child)).code());
+            verify(objects, times(2)).read(any());
         }
     }
 
