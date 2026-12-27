@@ -40,6 +40,7 @@ import io.agentscope.harness.agent.filesystem.model.GrepResult;
 import io.agentscope.harness.agent.filesystem.remote.RemoteFilesystem;
 import io.agentscope.harness.agent.filesystem.remote.store.InMemoryStore;
 import io.agentscope.harness.agent.filesystem.sandbox.BaseSandboxFilesystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -57,6 +58,17 @@ import org.junit.jupiter.api.io.TempDir;
 class FilesystemGlobTest {
 
     private static final RuntimeContext RT = RuntimeContext.empty();
+
+    @Test
+    void hostGlobProbeWorksWithAnAsciiPathEncoding(@TempDir Path dir) throws Exception {
+        try (var fs =
+                FileSystems.newFileSystem(
+                        dir.resolve("ascii.zip"),
+                        Map.of("create", "true", "encoding", "US-ASCII"))) {
+            assertThrows(IllegalArgumentException.class, () -> fs.getPath("e\u0301"));
+            assertEquals(0, WorkspaceGlob.hostFlags(fs));
+        }
+    }
 
     @Test
     void mountedOverlaySearchKeepsBothLiteralRemoteFileNames() {

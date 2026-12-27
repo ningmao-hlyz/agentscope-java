@@ -18,6 +18,7 @@ package io.agentscope.harness.agent.filesystem;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.harness.agent.filesystem.local.LocalFilesystem;
 import io.agentscope.harness.agent.filesystem.sandbox.BaseSandboxFilesystem;
+import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Path;
 import java.nio.file.PathMatcher;
@@ -35,14 +36,15 @@ public final class WorkspaceGlob {
     private static final ThreadLocal<Boolean> REPLAY_MATCHING = new ThreadLocal<>();
     // Mount names are workspace keys, not host paths. Apply host case/Unicode rules
     // to their slash-separated spelling without constructing a Path from the virtual prefix.
-    private static final int HOST_FLAGS = hostFlags();
+    private static final int HOST_FLAGS = hostFlags(FileSystems.getDefault());
 
-    private static int hostFlags() {
-        var fs = FileSystems.getDefault();
+    static int hostFlags(FileSystem fs) {
         if ("\\".equals(fs.getSeparator())) {
             return Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
         }
-        return fs.getPathMatcher("glob:\u00e9").matches(Path.of("e\u0301")) ? Pattern.CANON_EQ : 0;
+        // U+037E (Greek question mark) is canonically equivalent to an ASCII semicolon.
+        // Keep the native Path representable even when the process uses the C locale.
+        return fs.getPathMatcher("glob:\u037e").matches(fs.getPath(";")) ? Pattern.CANON_EQ : 0;
     }
 
     private WorkspaceGlob() {}
