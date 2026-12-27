@@ -49,7 +49,7 @@ def run(fx, *, restart_hands=False, drain=False):
 
     # Submit can start inference before its HTTP response arrives. The nonce ties
     # both the public tool request and its one disk effect to this submission.
-    shell = (f'printf %s {marker} >> durable-once.txt; '
+    shell = (f'set -e; printf %s {marker} >> durable-once.txt; '
              'while [ ! -f durable-release.txt ]; do sleep 0.1; done; printf done')
     fx.model_reply = reply
     receipt = session.command('submit', submit)
