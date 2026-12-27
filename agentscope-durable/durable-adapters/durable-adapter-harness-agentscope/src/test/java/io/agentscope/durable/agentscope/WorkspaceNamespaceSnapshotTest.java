@@ -331,13 +331,18 @@ class WorkspaceNamespaceSnapshotTest {
     }
 
     private static RecordStore countHistoryPages(RecordStore jdbc, AtomicInteger pages) {
+        return countHistoryPages(jdbc, pages, () -> {});
+    }
+
+    private static RecordStore countHistoryPages(
+            RecordStore jdbc, AtomicInteger pages, Runnable beforeFirstPage) {
         var records = mock(RecordStore.class, delegatesTo(jdbc));
         Function<RecordStore.Transaction, RecordStore.Transaction> instrument =
                 tx -> {
                     var counted = mock(RecordStore.Transaction.class, delegatesTo(tx));
                     doAnswer(
                                     scan -> {
-                                        pages.incrementAndGet();
+                                        if (pages.incrementAndGet() == 1) beforeFirstPage.run();
                                         return tx.parts(
                                                 scan.getArgument(0),
                                                 scan.getArgument(1),
@@ -366,6 +371,38 @@ class WorkspaceNamespaceSnapshotTest {
                 .when(records)
                 .snapshot(anyString(), any());
         return records;
+    }
+
+    @Test
+    void siblingReadFinishesWhileAnotherConnectionBuildsTheHistoryIndex() throws Exception {
+        var pages = new AtomicInteger();
+        var started = new CompletableFuture<Void>();
+        var resume = new CompletableFuture<Void>();
+        var records =
+                countHistoryPages(
+                        JdbcRecordStore.sqlite(directory.resolve("concurrent.db")),
+                        pages,
+                        () -> {
+                            started.complete(null);
+                            resume.orTimeout(10, TimeUnit.SECONDS).join();
+                        });
+        try (var backend = new TransactionalSessionBackend(records)) {
+            var context = start(backend);
+            var writer = new DurableWorkspaceStore(context);
+            writer.put(WORKSPACE, "key", Map.of("v", 1));
+            var version = context.resourceSnapshot(null, List.of()).version();
+            writer.delete(WORKSPACE, "key");
+            var reader = context.pinnedResourceSnapshots(version);
+            var first = CompletableFuture.supplyAsync(() -> reader.apply(WORKSPACE));
+            try {
+                started.get(10, TimeUnit.SECONDS);
+                assertTrue(reader.apply(List.of("other")).values().isEmpty());
+            } finally {
+                resume.complete(null);
+            }
+            assertEquals(first.get(10, TimeUnit.SECONDS), reader.apply(WORKSPACE));
+            assertEquals(2, pages.get());
+        }
     }
 
     @Test
@@ -422,6 +459,9 @@ class WorkspaceNamespaceSnapshotTest {
             assertTrue(reader.apply(List.of()).values().isEmpty());
             assertEquals(0, pages.get());
             writer.delete(child, "key");
+
+            assertTrue(reader.apply(List.of()).values().isEmpty());
+            assertEquals(1, pages.get());
 
             // The two namespace bodies must be readable concurrently outside the history scan.
             var reading = new CountDownLatch(2);

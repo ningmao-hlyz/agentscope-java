@@ -121,6 +121,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -4317,26 +4318,29 @@ public final class TransactionalSessionBackend implements SessionBackend {
     }
 
     private static final class PinnedHistory {
-        private HistoryIndex index;
+        private final AtomicBoolean builderClaimed = new AtomicBoolean();
+        private volatile HistoryIndex index;
 
         List<SessionResources.Value> read(
                 State state, SessionResources.Version version, List<String> namespace) {
-            Map<String, String> selected;
-            synchronized (this) {
-                if (index == null) {
-                    var candidate = new HistoryIndex();
-                    try {
-                        var values = historicalResources(state, version, namespace, candidate);
-                        index = candidate;
-                        return values;
-                    } finally {
-                        // Even a failed replay need not try to index an oversized history again.
-                        if (candidate.parts == null) index = candidate;
-                    }
+            var cached = index;
+            if (cached == null && builderClaimed.compareAndSet(false, true)) {
+                var candidate = new HistoryIndex();
+                try {
+                    var values = historicalResources(state, version, namespace, candidate);
+                    index = candidate;
+                    return values;
+                } finally {
+                    // Retry a failed build unless the view already exceeded the index budget.
+                    if (candidate.parts == null) index = candidate;
+                    if (index == null) builderClaimed.set(false);
                 }
-                selected =
-                        index.parts == null ? null : index.parts.getOrDefault(namespace, Map.of());
             }
+            // The transaction already owns a connection. Never wait for the builder here.
+            var selected =
+                    cached == null || cached.parts == null
+                            ? null
+                            : cached.parts.getOrDefault(namespace, Map.of());
             if (selected == null) return historicalResources(state, version, namespace, null);
             var keys = List.copyOf(selected.values());
             var values = new ArrayList<SessionResources.Value>(keys.size());
