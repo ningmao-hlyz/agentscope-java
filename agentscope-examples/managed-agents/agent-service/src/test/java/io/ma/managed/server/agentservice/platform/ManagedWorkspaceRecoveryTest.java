@@ -72,6 +72,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
@@ -95,6 +96,37 @@ class ManagedWorkspaceRecoveryTest {
     enum Cut {
         BEFORE_CAS,
         AFTER_CAS
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,true", "true,true", "false,false", "true,false"})
+    void modelRequestHonorsWorkspaceGrantsAcrossToolsets(boolean readFirst, boolean readEnabled) {
+        var writer =
+                DurableJson.parse(
+                        """
+                        {"type":"agent_toolset","defaultConfig":{"enabled":false},"configs":[
+                         {"name":"workspace_write_file","enabled":true,"permissionPolicy":{"type":"always_ask"}}]}
+                        """);
+        var reader =
+                DurableJson.parse(
+                        """
+                        {"type":"agent_toolset","mcpServerName":"second","defaultConfig":{"enabled":true},
+                         "configs":[{"name":"workspace_read_file","enabled":%s}]}
+                        """
+                                .formatted(readEnabled));
+        try (var host = open(null)) {
+            var turn =
+                    host.submit(
+                            DurableJson.value(
+                                    readFirst ? List.of(reader, writer) : List.of(writer, reader)));
+            host.runtime.tick(THREAD);
+            assertEquals(TurnStatus.WAITING, turn.status().status());
+            assertEquals(
+                    readEnabled
+                            ? List.of("request_review", READ, WRITE)
+                            : List.of("request_review", WRITE),
+                    host.model.advertisedTools);
+        }
     }
 
     @ParameterizedTest
@@ -327,6 +359,17 @@ class ManagedWorkspaceRecoveryTest {
             WebTestClient client)
             implements AutoCloseable {
         DurableTurn submit(String policy) {
+            return submit(
+                    DurableJson.parse(
+                            """
+                            [{"type":"agent_toolset","defaultConfig":{"enabled":false},"configs":[
+                              {"name":"workspace_write_file","enabled":true,"permissionPolicy":{"type":"%s"}},
+                              {"name":"workspace_read_file","enabled":true}]}]
+                            """
+                                    .formatted(policy)));
+        }
+
+        DurableTurn submit(JsonNode toolsets) {
             var definitions =
                     new ManagedDefinitions(
                             DurableJson.parse(
@@ -335,15 +378,13 @@ class ManagedWorkspaceRecoveryTest {
                                     """),
                             mock(ManagedMcpClients.class));
             var document =
-                    DurableJson.parse(
-                            """
-                            {"session":{"ownerId":"owner"},"collaborative":true,
-                             "agentSnapshot":{"name":"writer","model":"fixture","maxIters":5,"tools":[{
-                               "type":"agent_toolset","defaultConfig":{"enabled":false},"configs":[
-                                 {"name":"workspace_write_file","enabled":true,"permissionPolicy":{"type":"%s"}},
-                                 {"name":"workspace_read_file","enabled":true}]}]}}
-                            """
-                                    .formatted(policy));
+                    (ObjectNode)
+                            DurableJson.parse(
+                                    """
+                                    {"session":{"ownerId":"owner"},"collaborative":true,
+                                     "agentSnapshot":{"name":"writer","model":"fixture","maxIters":5}}
+                                    """);
+            document.withObject("/agentSnapshot").set("tools", toolsets);
             var profile =
                     definitions.freeze("tenant", "default", THREAD.session().sessionId(), document);
             profiles.admit(profile, ManagedDurablePlatformTest.policy());
@@ -497,6 +538,7 @@ class ManagedWorkspaceRecoveryTest {
 
     private static final class FileModel implements Model {
         volatile int createProposals;
+        volatile List<String> advertisedTools = List.of();
         volatile List<ToolResultBlock> visibleWrites = List.of();
 
         @Override
@@ -507,6 +549,7 @@ class ManagedWorkspaceRecoveryTest {
         @Override
         public Flux<ChatResponse> stream(
                 List<Msg> messages, List<ToolSchema> tools, GenerateOptions options) {
+            advertisedTools = tools.stream().map(ToolSchema::getName).sorted().toList();
             var results =
                     messages.stream()
                             .flatMap(m -> m.getContentBlocks(ToolResultBlock.class).stream())

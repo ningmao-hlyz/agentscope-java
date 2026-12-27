@@ -510,6 +510,13 @@ public interface SessionBackend extends AutoCloseable {
         return resourceSnapshot(lease, version).inNamespace(scope);
     }
 
+    /** A lazy namespace reader for one workspace view, bound to its lease and fixed version. */
+    default Function<List<String>, SessionResources.Snapshot> pinnedResourceSnapshots(
+            Lease lease, SessionResources.Version version) {
+        Objects.requireNonNull(version);
+        return namespace -> resourceSnapshot(lease, version, namespace);
+    }
+
     List<SessionResources.Value> checkpointResources(ThreadKey session, long position);
 
     void acceptExecutionEvent(ExecutionMessages.Event event);

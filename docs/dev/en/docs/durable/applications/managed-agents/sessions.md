@@ -101,6 +101,8 @@ Enable `workspace_read_file` and `workspace_write_file` individually in the agen
 ]}
 ```
 
+You can declare the read and write tools in separate agent toolsets. Each tool must have a single explicit grant. The order of the groups does not affect which workspace tools the model receives.
+
 Child agents also need the corresponding names in their own `tools` list. A toolset default alone grants neither file capability. Upgrade all Agent Service replicas and Tool Workers before publishing a definition that uses these tools. Older services cannot load the new tool kind.
 
 The tools store ordinary text files in a dedicated namespace of the current Durable thread. They do not expose Harness definition, skill or memory files. A replacement service replica can reopen the files. Use a relative path such as `notes/a.md` and UTF-8 text up to 64 KiB. A read of a missing file returns `found: false` and version zero. Omit `expected_version` to create it. To replace existing content, pass back the opaque version from the last read or successful write. On `version_conflict`, reread the file before deciding how to update it. If an interrupted read never committed its result, retrying may observe a later write.
