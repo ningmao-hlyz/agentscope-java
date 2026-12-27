@@ -1,0 +1,198 @@
+{
+  "h": {
+    "pr": 4732,
+    "head": "45c38476b2b3bead42573a9d33414463bc0848dd",
+    "ci": {
+      "build (ubuntu-latest)": "https://github.com/agentscope-ai/agentscope-java/actions/runs/52143214546/job/161236761195",
+      "build (windows-latest)": "https://github.com/agentscope-ai/agentscope-java/actions/runs/52143214546/job/161236761248"
+    },
+    "linux_reactor_modules": 121,
+    "linux_job_log_sha256": "fc5e02f36f1d91c2761a541998c3b2efb0775b9b865938b2a6587d0d98ef32a0",
+    "local_shell_cases": [
+      {
+        "case": "execute_reactorCancellationInterruptsAndCleansLocalTree(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_interruptTerminatesLocalProcessTreeAndDrainers(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "boundedCaptureDoesNotGrowWithTotalBytesOrSplitUtf8",
+        "status": "passed"
+      },
+      {
+        "case": "execute_timeoutKeepsPartialOutputAndLabelsSavedCapture(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "previewOutput_usesUtf8BytesWithoutSplittingCodePoints",
+        "status": "passed"
+      },
+      {
+        "case": "execute_outputLargerThanOsPipeBufferCompletesWithoutDeadlock(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_giantSingleLinesHaveBoundedPreviewAndCompleteStreamingRecovery(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_artifactIsReadableThroughOverlayInOwnNamespaceNotShellCwd(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_handlesZeroAndOneByteBudgets(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "outputCharset_usesNativeEncodingOnWindows",
+        "status": "passed"
+      },
+      {
+        "case": "execute_truncatesMultibyteOutputByBytesNotStringLength(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "outputCharset_fallsBackToDefaultWhenWindowsNativeEncodingIsUnavailable",
+        "status": "passed"
+      },
+      {
+        "case": "outputCharset_usesUtf8OnNonWindowsSystems",
+        "status": "passed"
+      },
+      {
+        "case": "execute_timeoutTerminatesLocalParentAndChild(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_streamsUtf8AndStderrStripAndBlankLineFormattingAcrossChunks(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_stripsHugeWhitespaceRunsWithoutRetainingThem(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_namespaceBoundaryDenialDoesNotChangeOutcome(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_saveFailureDoesNotChangeExitCodeOrRepeatCommand(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_spoolOrArchiveStreamFailureKeepsRealExitAndBoundedTail(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_keepsHeadAndDiagnosticTailAndSavesCompleteCombinedOutput(Path)",
+        "status": "passed"
+      }
+    ],
+    "local_docs": {
+      "node_tests_passed": 26,
+      "mintlify_pages": 2903,
+      "redirects": 1086,
+      "broken_links": 0
+    }
+  },
+  "listing": {
+    "pr": 5269,
+    "head": "c94aee53d34995eeb22e562d09cc6b1bd04fc67b",
+    "ci": {
+      "build (ubuntu-latest)": "https://github.com/agentscope-ai/agentscope-java/actions/runs/52143194563/job/161236696957",
+      "build (windows-latest)": "https://github.com/agentscope-ai/agentscope-java/actions/runs/52143194563/job/161236696994"
+    },
+    "linux_reactor_modules": 121,
+    "linux_job_log_sha256": "fd39efc22ff760f4bee5ea9d41999eb4e62f86cfc3fc0421233ca687e2493d3e",
+    "local_shell_cases": [
+      {
+        "case": "execute_reactorCancellationInterruptsAndCleansLocalTree(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_interruptTerminatesLocalProcessTreeAndDrainers(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "boundedCaptureDoesNotGrowWithTotalBytesOrSplitUtf8",
+        "status": "passed"
+      },
+      {
+        "case": "execute_timeoutKeepsPartialOutputAndLabelsSavedCapture(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "previewOutput_usesUtf8BytesWithoutSplittingCodePoints",
+        "status": "passed"
+      },
+      {
+        "case": "execute_outputLargerThanOsPipeBufferCompletesWithoutDeadlock(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_giantSingleLinesHaveBoundedPreviewAndCompleteStreamingRecovery(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_artifactIsReadableThroughOverlayInOwnNamespaceNotShellCwd(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_handlesZeroAndOneByteBudgets(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "outputCharset_usesNativeEncodingOnWindows",
+        "status": "passed"
+      },
+      {
+        "case": "execute_truncatesMultibyteOutputByBytesNotStringLength(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "outputCharset_fallsBackToDefaultWhenWindowsNativeEncodingIsUnavailable",
+        "status": "passed"
+      },
+      {
+        "case": "outputCharset_usesUtf8OnNonWindowsSystems",
+        "status": "passed"
+      },
+      {
+        "case": "execute_timeoutTerminatesLocalParentAndChild(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_streamsUtf8AndStderrStripAndBlankLineFormattingAcrossChunks(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_stripsHugeWhitespaceRunsWithoutRetainingThem(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_namespaceBoundaryDenialDoesNotChangeOutcome(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_saveFailureDoesNotChangeExitCodeOrRepeatCommand(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_spoolOrArchiveStreamFailureKeepsRealExitAndBoundedTail(Path)",
+        "status": "passed"
+      },
+      {
+        "case": "execute_keepsHeadAndDiagnosticTailAndSavesCompleteCombinedOutput(Path)",
+        "status": "passed"
+      }
+    ],
+    "local_docs": {
+      "node_tests_passed": 26,
+      "mintlify_pages": 2903,
+      "redirects": 1086,
+      "broken_links": 0
+    }
+  }
+}
