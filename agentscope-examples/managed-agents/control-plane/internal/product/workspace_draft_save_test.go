@@ -68,6 +68,20 @@ func TestWorkspaceDraftConditionalSaves(t *testing.T) {
 	if original["version"] != float64(7) {
 		t.Fatal(original)
 	}
+	t.Run("an empty draft can be sent back with its version", func(t *testing.T) {
+		const emptyPath = "/api/workspaces/empty/tools"
+		resourceSQL(t, s, `INSERT INTO workspaces(owner_id,workspace_id,name,mcp_servers_json,head_version,created_at,updated_at)
+			VALUES ($1,'empty','Empty','null',1,1,1)`, owner)
+		draft := call(t, "GET", emptyPath, nil, 200)
+		if mustJSON(draft["tools"]) != "[]" || mustJSON(draft["mcpServers"]) != "[]" {
+			t.Fatalf("expected empty declaration lists, got %v", draft)
+		}
+		saved := call(t, "PUT", emptyPath, draft, 200)
+		if saved["version"] != float64(2) {
+			t.Fatal(saved)
+		}
+		call(t, "PUT", emptyPath, draft, 409)
+	})
 	t.Run("only one editor can replace the same version", func(t *testing.T) {
 		responses := make(chan *httptest.ResponseRecorder, 2)
 		for _, name := range []string{"crm", "docs"} {

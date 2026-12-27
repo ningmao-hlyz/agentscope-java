@@ -465,10 +465,11 @@ func (s *Server) wsGetTools(c *gin.Context) {
 		writeErr(c, http.StatusNotFound, "workspace not found")
 		return
 	}
+	// A conditional PUT requires both arrays, including on older drafts with null declarations.
 	c.JSON(http.StatusOK, gin.H{
 		"version":    w.HeadVersion,
-		"tools":      parseJSONRaw(deref(w.ToolsJSON)),
-		"mcpServers": parseJSONRaw(deref(w.McpServersJSON)),
+		"tools":      parseJSONArray(deref(w.ToolsJSON)),
+		"mcpServers": parseJSONArray(deref(w.McpServersJSON)),
 	})
 }
 
