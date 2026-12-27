@@ -1,0 +1,967 @@
+{
+  "browser_selection": {
+    "editor": {
+      "scope": "Earlier editor-only split",
+      "files": [
+        "acceptance-pages.e2e.ts",
+        "managed-mcp.e2e.ts",
+        "mcp-oauth.e2e.ts",
+        "workspace-definition.e2e.ts"
+      ],
+      "cases": [
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Workspace discovers MCP before editing and combines installed skills with marketplace",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Task details promote result, recorded input and attempt history above diagnostics",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Hosted Session with no telemetry reports missing data and its actual provider",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Team Agent picker is opaque, scrolls with keyboard and defaults workers to automatic runtime",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Vault associations distinguish same-name resources by stable identity",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Measured zero telemetry remains different from missing telemetry",
+          "status": "failed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Editing a worker preserves its pinned policy until explicitly cleared",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "External agents show reported framework versions and support framework search",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "New Managed session can create a default environment without manual selection",
+          "status": "failed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Endpoint contract provides authenticated Invocation snapshot, SSE and action examples",
+          "status": "timedOut"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Failed task shows its cause, retry errors and results with sibling artifacts",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Developer can manage self_hosted environments, bind an Agent and select the session environment",
+          "status": "failed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Workflow session links use only the control-plane reference and never the runtime UUID",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Endpoint playground restores the submitted invocation after a browser refresh",
+          "status": "failed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "workspace MCP editor persists scoped policies and removes their server binding",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "workspace edit decision gates draft controls",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "subagent edits round-trip omitted and empty grants, and Add never edits a duplicate",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "successive subagent saves preserve returned instructions, edits and explicit clears",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "a workspace child clears its legacy path and deletes only the reviewed revision",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "switching workspace mode keeps the isolated path after a shared save conflict",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "saving a structured child refreshes the full list only when returning to it",
+          "status": "passed"
+        },
+        {
+          "file": "mcp-oauth.e2e.ts",
+          "case": "MCP OAuth agent: provider window and Vault integration",
+          "status": "passed"
+        },
+        {
+          "file": "mcp-oauth.e2e.ts",
+          "case": "MCP OAuth cancel: provider window and Vault integration",
+          "status": "passed"
+        },
+        {
+          "file": "mcp-oauth.e2e.ts",
+          "case": "MCP OAuth denied: provider window and Vault integration",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "Hosted Agent pins published files and explicitly updates revision and skill selection",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "tool configuration respects local definition",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "tool configuration respects inherited definition",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "tool configuration respects tools override",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "tool configuration respects read-only member",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "External member sees compatibility and fixed definition without edit controls",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "Private file edits stay draft until explicitly published",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "published workspace history loads on expansion and refreshes for the next selection",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "a new child draft restores its editable name when returning to the tab",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "resource child editors preserve raw Markdown and reject conflicting saves and deletes",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "raw Markdown in 子 Agent keeps the conflicting draft across refresh for manual merge",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "raw Markdown in 子 Agent preserves untouched bytes during line insertion and deletion",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "raw Markdown in 工作区 keeps the conflicting draft across refresh for manual merge",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "raw Markdown in 工作区 preserves untouched bytes during line insertion and deletion",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "both resource tabs keep distinct conflict backups for the same child until explicitly discarded",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "ordinary workspace file notes.md preserves mixed line endings on save",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "private draft WorkspaceEditor preserves mixed line endings in subagents/review.md",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "private file read failure cannot offer the previous file for saving",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "workspace skill save uses the selected file when an earlier read finishes last",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "ordinary workspace editors reject stale saves and deletes, retain drafts and reopen the current file",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "ordinary workspace file creation from a stale list and a 404 is create-only",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "a retitled new file keeps its intended path when switching workspaces after a conflict",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "ordinary workspace file editors reject incomplete reads and ambiguous save receipts",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "workspace instructions wait for a successful read and distinguish missing files",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "editing Skill markdown leaves concurrently edited companion files alone",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "a file draft can be saved after clearing its last character",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "switching child after a conflict keeps the failed draft under its original name",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "cancelling the subagent picker during loading leaves the new form open",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "marketplace source changes discard results from the previous source",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "reopening a structured subagent waits for its refreshed revision",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "a late private save failure stays with the file that was being saved",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "switching workspace files keeps unsaved text with the full source path",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "browsing listed child files reads only the selected content",
+          "status": "passed"
+        }
+      ],
+      "passed": 52,
+      "total": 57,
+      "source_sha256": "c4e3ac4d17d435d0db5394bf14eeba899f08da0922f34cbdeca9b571f61937e9"
+    },
+    "integration": {
+      "scope": "Tool-policy broad selection",
+      "files": [
+        "acceptance-pages.e2e.ts",
+        "managed-mcp.e2e.ts",
+        "mcp-oauth.e2e.ts",
+        "workspace-definition.e2e.ts"
+      ],
+      "cases": [
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Workspace discovers MCP before editing and combines installed skills with marketplace",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Task details promote result, recorded input and attempt history above diagnostics",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Hosted Session with no telemetry reports missing data and its actual provider",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Team Agent picker is opaque, scrolls with keyboard and defaults workers to automatic runtime",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Vault associations distinguish same-name resources by stable identity",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Measured zero telemetry remains different from missing telemetry",
+          "status": "failed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Editing a worker preserves its pinned policy until explicitly cleared",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "External agents show reported framework versions and support framework search",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "New Managed session can create a default environment without manual selection",
+          "status": "failed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Endpoint contract provides authenticated Invocation snapshot, SSE and action examples",
+          "status": "timedOut"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Failed task shows its cause, retry errors and results with sibling artifacts",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Developer can manage self_hosted environments, bind an Agent and select the session environment",
+          "status": "failed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Workflow session links use only the control-plane reference and never the runtime UUID",
+          "status": "passed"
+        },
+        {
+          "file": "acceptance-pages.e2e.ts",
+          "case": "Endpoint playground restores the submitted invocation after a browser refresh",
+          "status": "failed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "workspace MCP editor persists scoped policies and removes their server binding",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "saving workspace instructions refreshes the tool snapshot for the first toggle",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "failed tool load and stale MCP edits require an explicit reload",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "editing an MCP endpoint keeps the original toolset position and extension fields",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "an open MCP editor cannot recreate a toolset after its server is removed",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "workspace edit decision gates draft controls",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "subagent edits round-trip omitted and empty grants, and Add never edits a duplicate",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "successive subagent saves preserve returned instructions, edits and explicit clears",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "a workspace child clears its legacy path and deletes only the reviewed revision",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "existing workspace with null declarations can be edited after both fields load",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "workspace toggles reflect every configured builtin group and keep its named settings",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "switching workspace mode keeps the isolated path after a shared save conflict",
+          "status": "passed"
+        },
+        {
+          "file": "managed-mcp.e2e.ts",
+          "case": "saving a structured child refreshes the full list only when returning to it",
+          "status": "passed"
+        },
+        {
+          "file": "mcp-oauth.e2e.ts",
+          "case": "MCP OAuth agent: provider window and Vault integration",
+          "status": "passed"
+        },
+        {
+          "file": "mcp-oauth.e2e.ts",
+          "case": "MCP OAuth cancel: provider window and Vault integration",
+          "status": "passed"
+        },
+        {
+          "file": "mcp-oauth.e2e.ts",
+          "case": "MCP OAuth denied: provider window and Vault integration",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "Hosted Agent pins published files and explicitly updates revision and skill selection",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "Managed file tools require independent opt-ins in the Agent definition",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "Agent Tools edits the effective shell alias and Durable grant in the second group",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "null overrides inherit tools until the workspace binding enables local edits",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "duplicate historical groups show a repair action without rewriting the definition",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "read-only tools show the effective Deny policy",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "Agent resource editor uses catalog metadata and the opened workspace draft version",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "tool configuration respects local definition",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "tool configuration respects inherited definition",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "tool configuration respects tools override",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "tool configuration respects read-only member",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "External member sees compatibility and fixed definition without edit controls",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "Private file edits stay draft until explicitly published",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "published workspace history loads on expansion and refreshes for the next selection",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "resource MCP form saves and removes only against the opened tools version",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "a new child draft restores its editable name when returning to the tab",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "resource child editors preserve raw Markdown and reject conflicting saves and deletes",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "raw Markdown in 子 Agent keeps the conflicting draft across refresh for manual merge",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "raw Markdown in 子 Agent preserves untouched bytes during line insertion and deletion",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "raw Markdown in 工作区 keeps the conflicting draft across refresh for manual merge",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "raw Markdown in 工作区 preserves untouched bytes during line insertion and deletion",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "both resource tabs keep distinct conflict backups for the same child until explicitly discarded",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "ordinary workspace file notes.md preserves mixed line endings on save",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "private draft WorkspaceEditor preserves mixed line endings in subagents/review.md",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "private file read failure cannot offer the previous file for saving",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "workspace skill save uses the selected file when an earlier read finishes last",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "ordinary workspace editors reject stale saves and deletes, retain drafts and reopen the current file",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "ordinary workspace file creation from a stale list and a 404 is create-only",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "a retitled new file keeps its intended path when switching workspaces after a conflict",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "ordinary workspace file editors reject incomplete reads and ambiguous save receipts",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "workspace instructions wait for a successful read and distinguish missing files",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "editing Skill markdown leaves concurrently edited companion files alone",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "a file draft can be saved after clearing its last character",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "switching child after a conflict keeps the failed draft under its original name",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "cancelling the subagent picker during loading leaves the new form open",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "marketplace source changes discard results from the previous source",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "reopening a structured subagent waits for its refreshed revision",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "a late private save failure stays with the file that was being saved",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "switching workspace files keeps unsaved text with the full source path",
+          "status": "passed"
+        },
+        {
+          "file": "workspace-definition.e2e.ts",
+          "case": "browsing listed child files reads only the selected content",
+          "status": "passed"
+        }
+      ],
+      "passed": 65,
+      "total": 70,
+      "source_sha256": "6f8e1113c6e4b0f547284125528b09867c75fc4358a7c2ee61a4433f717ceeb2",
+      "workspace_selection": "The three workspace/MCP specs and the Workspace discovers MCP case in acceptance-pages.e2e.ts. 57 of the 70 cases."
+    }
+  },
+  "stale_edit_readback": {
+    "integration_commit": "581dc2631fe9c21be836f94b7cd148ffccc623c7",
+    "server": "Go workspace handlers and PostgreSQL 17.12",
+    "browser": "Two isolated Chromium contexts",
+    "steps": [
+      {
+        "step": "empty",
+        "workspaceHead": 1,
+        "storedTextSha256": {}
+      },
+      {
+        "step": "created",
+        "workspaceHead": 2,
+        "storedTextSha256": {
+          "subagents/review.md": "b2213d000a5ab1bf1e4b3a786dcf870df7adf7b4c5e430e630ce14b990aa8f27"
+        }
+      },
+      {
+        "step": "duplicate-create-preserves",
+        "workspaceHead": 2,
+        "storedTextSha256": {
+          "subagents/review.md": "b2213d000a5ab1bf1e4b3a786dcf870df7adf7b4c5e430e630ce14b990aa8f27"
+        }
+      },
+      {
+        "step": "child-save-r1",
+        "workspaceHead": 3,
+        "storedTextSha256": {
+          "subagents/review.md": "7ba93b77da7a5fc9e767d6f45612c3a50ec3b4cf5e3c36a22c62f04947f47a2b"
+        }
+      },
+      {
+        "step": "after-stale-file-save",
+        "workspaceHead": 3,
+        "storedTextSha256": {
+          "subagents/review.md": "7ba93b77da7a5fc9e767d6f45612c3a50ec3b4cf5e3c36a22c62f04947f47a2b"
+        }
+      },
+      {
+        "step": "after-stale-file-delete",
+        "workspaceHead": 3,
+        "storedTextSha256": {
+          "subagents/review.md": "7ba93b77da7a5fc9e767d6f45612c3a50ec3b4cf5e3c36a22c62f04947f47a2b"
+        }
+      },
+      {
+        "step": "file-save-r2",
+        "workspaceHead": 4,
+        "storedTextSha256": {
+          "subagents/review.md": "e8336c5525524739a0e6d5388f415803cd95b9a15208ff2d4aa81a5ded44f959"
+        }
+      },
+      {
+        "step": "after-stale-child-save",
+        "workspaceHead": 4,
+        "storedTextSha256": {
+          "subagents/review.md": "e8336c5525524739a0e6d5388f415803cd95b9a15208ff2d4aa81a5ded44f959"
+        }
+      },
+      {
+        "step": "after-stale-child-delete",
+        "workspaceHead": 4,
+        "storedTextSha256": {
+          "subagents/review.md": "e8336c5525524739a0e6d5388f415803cd95b9a15208ff2d4aa81a5ded44f959"
+        }
+      },
+      {
+        "step": "deleted",
+        "workspaceHead": 5,
+        "storedTextSha256": {}
+      },
+      {
+        "step": "ordinary-created",
+        "workspaceHead": 2,
+        "storedTextSha256": {
+          "AGENTS.md": "498f00c9f862ed332cc2998fd57b67b37d22e262512718e7bf4320c7c5b57f76"
+        }
+      },
+      {
+        "step": "ordinary-winner",
+        "workspaceHead": 3,
+        "storedTextSha256": {
+          "AGENTS.md": "0a80eb530ee5ec1895f5852a6ee08102717c27b8c479c69559fb37cf2af5ddbf"
+        }
+      },
+      {
+        "step": "dedicated-rejected",
+        "workspaceHead": 3,
+        "storedTextSha256": {
+          "AGENTS.md": "0a80eb530ee5ec1895f5852a6ee08102717c27b8c479c69559fb37cf2af5ddbf"
+        }
+      },
+      {
+        "step": "ordinary-stale-delete-preserves",
+        "workspaceHead": 4,
+        "storedTextSha256": {
+          "AGENTS.md": "09e563f7fefd10d4b8475d380eca52eedf35117b8ca80c8173731d4239031a03"
+        }
+      },
+      {
+        "step": "ordinary-deleted",
+        "workspaceHead": 5,
+        "storedTextSha256": {}
+      },
+      {
+        "step": "structured-created",
+        "workspaceHead": 2,
+        "storedTextSha256": {}
+      },
+      {
+        "step": "structured-stale-save",
+        "workspaceHead": 3,
+        "storedTextSha256": {}
+      },
+      {
+        "step": "structured-stale-delete",
+        "workspaceHead": 3,
+        "storedTextSha256": {}
+      },
+      {
+        "step": "structured-deleted",
+        "workspaceHead": 4,
+        "storedTextSha256": {}
+      },
+      {
+        "step": "rollback-origin",
+        "workspaceHead": 2,
+        "storedTextSha256": {
+          "subagents/review.md": "b2213d000a5ab1bf1e4b3a786dcf870df7adf7b4c5e430e630ce14b990aa8f27"
+        }
+      },
+      {
+        "step": "failed-commit-retains-content-and-head",
+        "workspaceHead": 2,
+        "storedTextSha256": {
+          "subagents/review.md": "b2213d000a5ab1bf1e4b3a786dcf870df7adf7b4c5e430e630ce14b990aa8f27"
+        }
+      },
+      {
+        "step": "retry-committed",
+        "workspaceHead": 3,
+        "storedTextSha256": {
+          "subagents/review.md": "7ba93b77da7a5fc9e767d6f45612c3a50ec3b4cf5e3c36a22c62f04947f47a2b"
+        }
+      },
+      {
+        "step": "single-winner",
+        "workspaceHead": 3,
+        "storedTextSha256": {}
+      },
+      {
+        "step": "after-both-generic-stale-operations",
+        "workspaceHead": 5,
+        "storedTextSha256": {}
+      },
+      {
+        "step": "generic-duplicate-create-preserves-winners",
+        "workspaceHead": 5,
+        "storedTextSha256": {}
+      }
+    ],
+    "source_sha256": "ec38428a8a7b93a6a4c70cae80778ed1516b467802c6d382ee81f88aa2aea63f"
+  },
+  "go_selection": {
+    "four_heads_executions": {
+      "top_level": 23,
+      "subtests": 145
+    },
+    "distinct_names_by_package": {
+      "top_level": 19,
+      "subtests": 73
+    },
+    "merged_go_heads": {
+      "commit": "4be53732c87d6a8240976d8479ee2b5502b2dd0d",
+      "passed_after_supplement": {
+        "top_level": 319,
+        "subtests": 279
+      },
+      "skip": "TestManagedRuntimeLiveAgentService requires a running loopback Agent Service."
+    }
+  },
+  "squash_rehearsal": {
+    "base": "3699806a260c41eb5f9f982699d57d99844a069e",
+    "merge_method": "squash",
+    "order": [
+      5269,
+      4732,
+      5257,
+      5264,
+      5259,
+      5258,
+      5265,
+      5268,
+      5266,
+      5267,
+      5260,
+      5270,
+      5263,
+      5261
+    ],
+    "stages": [
+      {
+        "pr": 5269,
+        "expected_tree": "a8a0d1a1237729945295ceb1bd771a9894cc3d36",
+        "paths_that_conflict_with_original_head": []
+      },
+      {
+        "pr": 4732,
+        "expected_tree": "52a31e10c0281bf6c2d79d4674a66ed711463b92",
+        "paths_that_conflict_with_original_head": [
+          "agentscope-harness/src/main/java/io/agentscope/harness/agent/filesystem/remote/RemoteFilesystem.java",
+          "docs/dev/en/docs/harness/filesystem.md",
+          "docs/dev/zh/docs/harness/filesystem.md"
+        ]
+      },
+      {
+        "pr": 5257,
+        "expected_tree": "5369f39739c3f4e7d56ccfa036db476841f498fa",
+        "paths_that_conflict_with_original_head": []
+      },
+      {
+        "pr": 5264,
+        "expected_tree": "919be806e5194ab90bdcaa25bbbeb1c532d9d444",
+        "paths_that_conflict_with_original_head": []
+      },
+      {
+        "pr": 5259,
+        "expected_tree": "9882b4c521c08646bda007c24c593c52e50c5ae0",
+        "paths_that_conflict_with_original_head": []
+      },
+      {
+        "pr": 5258,
+        "expected_tree": "fb2e0098e409d20a28494eac65d35394faa151e6",
+        "paths_that_conflict_with_original_head": [
+          "agentscope-durable/durable-adapters/durable-adapter-harness-agentscope/src/main/java/io/agentscope/durable/agentscope/DurableWorkspaceStore.java",
+          "docs/dev/en/docs/durable/adapters/agentscope.md",
+          "docs/dev/zh/docs/durable/adapters/agentscope.md"
+        ]
+      },
+      {
+        "pr": 5265,
+        "expected_tree": "72dd6182cc61b82991ff00e6b47474132e25133f",
+        "paths_that_conflict_with_original_head": []
+      },
+      {
+        "pr": 5268,
+        "expected_tree": "7a779c04ac0ba8de2f487ee9dcd1128cefba33c7",
+        "paths_that_conflict_with_original_head": [
+          "agentscope-examples/managed-agents/control-plane/internal/product/handlers_workspace.go",
+          "agentscope-examples/managed-agents/control-plane/internal/product/handlers_workspaces.go"
+        ]
+      },
+      {
+        "pr": 5266,
+        "expected_tree": "81d89ccbe854b78d2bce95429423da434008c178",
+        "paths_that_conflict_with_original_head": [
+          "agentscope-examples/managed-agents/control-plane/internal/product/handlers_workspace.go",
+          "agentscope-examples/managed-agents/control-plane/internal/product/handlers_workspaces.go",
+          "agentscope-examples/managed-agents/control-plane/internal/product/workspace_files.go"
+        ]
+      },
+      {
+        "pr": 5267,
+        "expected_tree": "8dfa144d4c89cb66c9e52e39f46e4626dc8903aa",
+        "paths_that_conflict_with_original_head": [
+          "agentscope-examples/managed-agents/control-plane/internal/product/handlers_workspace.go",
+          "agentscope-examples/managed-agents/control-plane/internal/product/handlers_workspaces.go",
+          "agentscope-examples/managed-agents/control-plane/internal/product/workspace_private_files.go",
+          "agentscope-examples/managed-agents/control-plane/internal/product/workspace_private_namespace_test.go"
+        ]
+      },
+      {
+        "pr": 5260,
+        "expected_tree": "01a06d189fcbf9449ab739b97e40327e60ebf33c",
+        "paths_that_conflict_with_original_head": []
+      },
+      {
+        "pr": 5270,
+        "expected_tree": "e7848ffef79699b233746836bb155bf985402bf8",
+        "paths_that_conflict_with_original_head": [
+          "agentscope-examples/managed-agents/control-plane/console/e2e/managed-mcp.e2e.ts",
+          "agentscope-examples/managed-agents/control-plane/console/e2e/workspace-definition.e2e.ts",
+          "agentscope-examples/managed-agents/control-plane/console/src/api/workspaces.ts",
+          "agentscope-examples/managed-agents/control-plane/console/src/features/build/agents/AgentResources.tsx",
+          "agentscope-examples/managed-agents/control-plane/console/src/pages/WorkspaceDetailPage.tsx"
+        ]
+      },
+      {
+        "pr": 5263,
+        "expected_tree": "29c6485200275f695c132a75367d785db1dc1cdf",
+        "paths_that_conflict_with_original_head": []
+      },
+      {
+        "pr": 5261,
+        "expected_tree": "82113f12e4e979d81dfbfb916c1387f0c49b128a",
+        "paths_that_conflict_with_original_head": []
+      }
+    ]
+  }
+}
