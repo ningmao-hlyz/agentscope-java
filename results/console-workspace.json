@@ -1,0 +1,43 @@
+{
+  "editor": {
+    "head": "ada6cfbf2ecd962a8285c9ce9b03b6e227ec1a81",
+    "sdk_pass": 16,
+    "focused_browser": {
+      "startTime": "2026-12-27T17:10:49.489Z",
+      "duration": 14704.616,
+      "expected": 6,
+      "skipped": 0,
+      "unexpected": 0,
+      "flaky": 0
+    },
+    "cli_pg": {
+      "agents": 0,
+      "published_workspace_version": 1,
+      "chromium": "153.0.8010.12",
+      "visible_after_publish": true,
+      "commands": [
+        "workspace create",
+        "workspace files",
+        "workspace publish",
+        "workspace create",
+        "workspace write",
+        "workspace publish",
+        "workspace files"
+      ]
+    }
+  },
+  "policy": {
+    "head": "c533465dfc80069436106588763b7429dea7c18f",
+    "sdk_pass": 17,
+    "browser": {
+      "startTime": "2026-12-27T17:11:32.506Z",
+      "duration": 163783.583,
+      "expected": 65,
+      "skipped": 0,
+      "unexpected": 5,
+      "flaky": 0
+    },
+    "console_unit_pass": 226
+  },
+  "coverage": "Browser regressions use fixture APIs. The standalone workspace CLI and Chromium discovery used the locally running Go control plane and PostgreSQL. Separate earlier integrated browser/PG observations are in workspace-publication.json."
+}
