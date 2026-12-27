@@ -580,9 +580,8 @@ public final class HttpSessionBackend implements SessionBackend {
     @Override
     public SessionResources.Snapshot resourceSnapshot(
             Lease lease, SessionResources.Version version) {
-        return as(
-                call("resourceSnapshot", "lease", lease, "version", version),
-                SessionResources.Snapshot.class);
+        return snapshotResponse(
+                call("resourceSnapshot", "lease", lease, "version", version), version);
     }
 
     @Override
@@ -592,7 +591,7 @@ public final class HttpSessionBackend implements SessionBackend {
         SessionResources.Snapshot snapshot;
         try {
             snapshot =
-                    as(
+                    snapshotResponse(
                             call(
                                     "resourceSnapshot",
                                     "lease",
@@ -601,7 +600,7 @@ public final class HttpSessionBackend implements SessionBackend {
                                     version,
                                     "namespace",
                                     scope),
-                            SessionResources.Snapshot.class);
+                            version);
         } catch (DurableException error) {
             // A strict durable.v1 server can reject the optional selection before dispatch.
             if (error.code() != DurableException.Code.INVALID
@@ -611,6 +610,19 @@ public final class HttpSessionBackend implements SessionBackend {
         }
         // Servers that ignore the selection return a full view at this same version.
         return snapshot.inNamespace(scope);
+    }
+
+    private static SessionResources.Snapshot snapshotResponse(
+            JsonNode result, SessionResources.Version requested) {
+        var snapshot = as(result, SessionResources.Snapshot.class);
+        if (requested != null && !requested.equals(snapshot.version()))
+            throw new DurableException(
+                    DurableException.Code.UNAVAILABLE,
+                    "Requested resource snapshot "
+                            + requested
+                            + " but received "
+                            + snapshot.version());
+        return snapshot;
     }
 
     @Override
