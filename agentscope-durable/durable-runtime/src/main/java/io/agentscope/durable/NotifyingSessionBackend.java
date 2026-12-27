@@ -713,6 +713,12 @@ final class NotifyingSessionBackend implements SessionBackend {
     }
 
     @Override
+    public Function<List<String>, SessionResources.Snapshot> pinnedResourceSnapshots(
+            Lease lease, SessionResources.Version version) {
+        return delegate.pinnedResourceSnapshots(lease, version);
+    }
+
+    @Override
     public List<SessionResources.Value> checkpointResources(ThreadKey session, long position) {
         return delegate.checkpointResources(session, position);
     }
