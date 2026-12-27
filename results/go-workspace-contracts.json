@@ -1,0 +1,723 @@
+{
+  "database": "PostgreSQL 17.12",
+  "go_version": "go version go1.26.4 linux/amd64",
+  "execution": "Go handler and database checks, one logical CPU. HTTP requests are driven by Go tests.",
+  "heads": {
+    "tx": {
+      "sha": "5163345e6fa0bbcd9f1e80aaab706b5ac2e9d2aa",
+      "top_level_pass": 4,
+      "subtest_pass": 27,
+      "skip_count": 0,
+      "failed_count": 0,
+      "passed_cases": [
+        {
+          "package": "product",
+          "test": "TestAgentScopedChildPathRemainsEditable"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/an_empty_draft_can_be_sent_back_with_its_version"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/only_one_editor_can_replace_the_same_version"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves//api/workspaces/pack"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves//api/agents/agent/workspace"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/recreate_after_another_replica_deletes"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/raw_markdown_and_revision_preconditions"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/conditional_delete_races_edit"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/managed_path_and_existing_editable_files"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/release_a_deleted_mirror_but_preserve_never-migrated_disk_files"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/unmigrated_agent_child"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/raw_file_rolls_back_on_disk_failure/subagents/blocked.md"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/raw_file_rolls_back_on_disk_failure/blocked.md"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/disk_delete_failure_preserves_the_live_revision"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/agent_file_delete_reaches_shared_definition"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/agent_file_delete_removes_the_saved_draft"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/restore_deleted_private_file_by_create"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/restore_deleted_private_file_by_upload"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/restore_deleted_private_file_by_move"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/canonical_on_disk_wins_over_older_layout_at_import"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/tools_edits_preserve_the_other_half_and_check_returned_version"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/commit_failure_restores_the_mirror"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit/stage_before_waiting_for_the_workspace_head"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit/concurrent"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit/cancel"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit/missing-stage"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/raw_files_preserve_the_opened_revision"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves"
+        },
+        {
+          "package": "product",
+          "test": "TestStageDraftMirrorPreservesFileMode"
+        },
+        {
+          "package": "product",
+          "test": "TestStageDraftMirrorRejectsSymlink"
+        }
+      ],
+      "log_sha256": "12a22ef1660c26826d186ed03ee8c0cad0c3da17a8cc6b23060dc3bddeefa9fb",
+      "exit_code": 0
+    },
+    "private": {
+      "sha": "c14a5ad54d15ed9609c2e7fb513049df599c063f",
+      "top_level_pass": 3,
+      "subtest_pass": 45,
+      "skip_count": 0,
+      "failed_count": 0,
+      "passed_cases": [
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/an_empty_draft_can_be_sent_back_with_its_version"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/only_one_editor_can_replace_the_same_version"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves//api/workspaces/pack"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves//api/agents/agent/workspace"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/recreate_after_another_replica_deletes"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/raw_markdown_and_revision_preconditions"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/conditional_delete_races_edit"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/managed_path_and_existing_editable_files"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/release_a_deleted_mirror_but_preserve_never-migrated_disk_files"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/unmigrated_agent_child"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/raw_file_rolls_back_on_disk_failure/subagents/blocked.md"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/raw_file_rolls_back_on_disk_failure/blocked.md"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/disk_delete_failure_preserves_the_live_revision"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/agent_file_delete_reaches_shared_definition"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/agent_file_delete_removes_the_saved_draft"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/restore_deleted_private_file_by_create"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/restore_deleted_private_file_by_upload"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/restore_deleted_private_file_by_move"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/canonical_on_disk_wins_over_older_layout_at_import"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/tools_edits_preserve_the_other_half_and_check_returned_version"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/commit_failure_restores_the_mirror"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit/stage_before_waiting_for_the_workspace_head"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit/concurrent"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit/cancel"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit/missing-stage"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/raw_files_preserve_the_opened_revision"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/rename_overwrite_publish_and_directory_deletion_across_replicas"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/conditional_PUT_and_create-only_across_replicas"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/legacy_text_and_binary_and_empty_directory"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/binary_restore_identifies_the_disk_despite_matching_stat_values"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/remote_directory_deletion_suppresses_structured_child_import"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/move_imports_ordinary_hidden_definition_files"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/remote_descendants_mask_a_local_file_but_not_its_sibling"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/reuse_masked_file_as_a_directory"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/ordinary_PUT_reuses_a_moved_mirror/brief"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/ordinary_PUT_reuses_a_moved_mirror/old-dir"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/ordinary_PUT_reuses_a_moved_mirror"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/ordinary_PUT_preserves_visible_local_content"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/absolute_paths_cannot_reach_directory_traversal"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/database_rejection_leaves_source_target_and_disk_unchanged"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/known_rollback_restores_disk_and_unknown_commit_retains_recovery_paths"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/directory_move_includes_a_concurrently_committed_child"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/child_committed_after_directory_deletion_survives"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace"
+        },
+        {
+          "package": "httpapi",
+          "test": "TestProductResourcePolicyAcrossHTTPAndSessionCreation/linked_agent_files_edit_the_workspace_draft"
+        },
+        {
+          "package": "httpapi",
+          "test": "TestProductResourcePolicyAcrossHTTPAndSessionCreation"
+        }
+      ],
+      "log_sha256": "fcb25a91ac72e98c2ca40c361bb8a7f02c70f1a2b9ce8cf48e3e81c18745f40f",
+      "exit_code": 0
+    },
+    "skills": {
+      "sha": "6c7ae1cae0659f6a7d26e6f01656e81f5f55e1fb",
+      "top_level_pass": 6,
+      "subtest_pass": 20,
+      "skip_count": 0,
+      "failed_count": 0,
+      "passed_cases": [
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/rename_overwrite_publish_and_directory_deletion_across_replicas"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/conditional_PUT_and_create-only_across_replicas"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/legacy_text_and_binary_and_empty_directory"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/binary_restore_identifies_the_disk_despite_matching_stat_values"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/remote_directory_deletion_suppresses_structured_child_import"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/move_imports_ordinary_hidden_definition_files"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/remote_descendants_mask_a_local_file_but_not_its_sibling"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/reuse_masked_file_as_a_directory"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/ordinary_PUT_reuses_a_moved_mirror/brief"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/ordinary_PUT_reuses_a_moved_mirror/old-dir"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/ordinary_PUT_reuses_a_moved_mirror"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/ordinary_PUT_preserves_visible_local_content"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/absolute_paths_cannot_reach_directory_traversal"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/private_skill_deletes_disk_attachments_on_all_views"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/database_rejection_leaves_source_target_and_disk_unchanged"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/known_rollback_restores_disk_and_unknown_commit_retains_recovery_paths"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/directory_move_includes_a_concurrently_committed_child"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace/child_committed_after_directory_deletion_survives"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateWorkspaceNamespace"
+        },
+        {
+          "package": "product",
+          "test": "TestCustomSkillPublishesCompleteEdits/concurrent_saves_preserve_both_workspace_references"
+        },
+        {
+          "package": "product",
+          "test": "TestCustomSkillPublishesCompleteEdits"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateLegacySkillFirstEdit"
+        },
+        {
+          "package": "product",
+          "test": "TestPrivateSkillViewsRespectDirectoryRemoval"
+        },
+        {
+          "package": "product",
+          "test": "TestMarketplaceReinstallAfterReplicaDelete"
+        },
+        {
+          "package": "httpapi",
+          "test": "TestProductResourcePolicyAcrossHTTPAndSessionCreation/linked_agent_files_edit_the_workspace_draft"
+        },
+        {
+          "package": "httpapi",
+          "test": "TestProductResourcePolicyAcrossHTTPAndSessionCreation"
+        }
+      ],
+      "log_sha256": "7371416eb94bf1232abd9ed430c88ceef9583215c4842bfff5cc1eb043a36c87",
+      "exit_code": 0
+    },
+    "child": {
+      "sha": "b106a1beb4316c702134cb838fa71965b9da34b1",
+      "top_level_pass": 10,
+      "subtest_pass": 53,
+      "skip_count": 0,
+      "failed_count": 0,
+      "passed_cases": [
+        {
+          "package": "product",
+          "test": "TestChildDraftDiagnosticsRetainOriginal"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildFileGrantContract/omitted"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildFileGrantContract/empty"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildFileGrantContract/explicit_ask"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildFileGrantContract/explicit_allow"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildFileGrantContract/parent_disabled"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildFileGrantContract/duplicate"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildFileGrantContract/wildcard"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildFileGrantContract/denied_policy"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildFileGrantContract"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildWorkspacePublicationAndApply"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildParentToolSelection/read_file"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildParentToolSelection/write_file"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildParentToolSelection/workspace_read_file"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildParentToolSelection/request_review"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildParentToolSelection/docs__lookup"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildParentToolSelection/docs__hidden"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildParentToolSelection/docs__other"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildParentToolSelection/absent__lookup"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildParentToolSelection/unknown"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildParentToolSelection/team_create_issue"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildParentToolSelection"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildUsesConfiguredMCPPrefixAndLegacyBoolean/trailing_underscore"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildUsesConfiguredMCPPrefixAndLegacyBoolean/overlapping_prefixes"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildUsesConfiguredMCPPrefixAndLegacyBoolean/unlisted_remote"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildUsesConfiguredMCPPrefixAndLegacyBoolean/legacy_disabled_default"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildUsesConfiguredMCPPrefixAndLegacyBoolean"
+        },
+        {
+          "package": "product",
+          "test": "TestManagedChildSnapshotOmitsSiblingFiles"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/an_empty_draft_can_be_sent_back_with_its_version"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/only_one_editor_can_replace_the_same_version"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves//api/workspaces/pack"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves//api/agents/agent/workspace"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/recreate_after_another_replica_deletes"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/raw_markdown_and_revision_preconditions"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/conditional_delete_races_edit"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/managed_path_and_existing_editable_files"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/release_a_deleted_mirror_but_preserve_never-migrated_disk_files"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/unmigrated_agent_child"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/raw_file_rolls_back_on_disk_failure/subagents/blocked.md"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/raw_file_rolls_back_on_disk_failure/blocked.md"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/disk_delete_failure_preserves_the_live_revision"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/agent_file_delete_reaches_shared_definition"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/agent_file_delete_removes_the_saved_draft"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/restore_deleted_private_file_by_create"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/restore_deleted_private_file_by_upload"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/restore_deleted_private_file_by_move"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/canonical_on_disk_wins_over_older_layout_at_import"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/tools_edits_preserve_the_other_half_and_check_returned_version"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/commit_failure_restores_the_mirror"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit/stage_before_waiting_for_the_workspace_head"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit/concurrent"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit/cancel"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit/missing-stage"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/mirror_is_visible_only_after_confirmed_commit"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves/raw_files_preserve_the_opened_revision"
+        },
+        {
+          "package": "product",
+          "test": "TestWorkspaceDraftConditionalSaves"
+        },
+        {
+          "package": "product",
+          "test": "TestDurableWorkspaceFileToolPublication/legacy"
+        },
+        {
+          "package": "product",
+          "test": "TestDurableWorkspaceFileToolPublication/reader"
+        },
+        {
+          "package": "product",
+          "test": "TestDurableWorkspaceFileToolPublication/writer"
+        },
+        {
+          "package": "product",
+          "test": "TestDurableWorkspaceFileToolPublication/both"
+        },
+        {
+          "package": "product",
+          "test": "TestDurableWorkspaceFileToolPublication"
+        },
+        {
+          "package": "product",
+          "test": "TestDurableWorkspaceFileToolLegacySnapshot"
+        },
+        {
+          "package": "httpapi",
+          "test": "TestLocalDevelopmentManagedQuickstart"
+        }
+      ],
+      "log_sha256": "740d13b56382e4e046fd5e4fb87c77f7e95512f3c4e05fc1cc8679807ecb9636",
+      "exit_code": 0
+    }
+  }
+}
