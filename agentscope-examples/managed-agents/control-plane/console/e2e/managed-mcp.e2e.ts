@@ -262,6 +262,50 @@ test('subagent edits round-trip omitted and empty grants, and Add never edits a 
   await expect.poll(() => writes.at(-1)?.expectedRevision).toBe('saved');
 });
 
+test('successive subagent saves preserve returned instructions, edits and explicit clears', async ({ page }, testInfo) => {
+  await workspaceFixture(page);
+  const endpoint = '**/api/workspaces/review/subagents/reviewer';
+  let revision = 0;
+  await page.route(endpoint, route => {
+    const req = route.request().postDataJSON();
+    const inlineBody = req.inlineBody ?? req.description;
+    return route.fulfill({ json: {
+      ...req, name: 'reviewer', inlineBody, hasInlineBody: Boolean(inlineBody), revision: `r${++revision}`,
+    } });
+  });
+  await page.goto('/managed/workspaces/review?tab=subagents');
+  await page.getByRole('button', { name: '+ New' }).click();
+  const description = 'Review release notes';
+  await page.getByPlaceholder('e.g. code-reviewer').fill('reviewer');
+  await page.getByPlaceholder('What this subagent does', { exact: false }).fill(description);
+  const instructions = page.getByPlaceholder('Optional system prompt', { exact: false });
+  const save = async () => {
+    const response = page.waitForResponse(endpoint);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    const request = (await response).request();
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    return request.postDataJSON();
+  };
+
+  const create = await save();
+  expect(create.createOnly).toBe(true);
+  expect(create).not.toHaveProperty('inlineBody');
+  await expect.soft(instructions).toHaveValue(description);
+  const model = page.getByPlaceholder('e.g. qwen3-max (inherit if blank)');
+  await model.fill('review-model');
+  expect(await save()).toMatchObject({ expectedRevision: 'r1', model: 'review-model', inlineBody: description });
+  await expect(model).toHaveValue('review-model');
+  await expect(instructions).toHaveValue(description);
+  await page.screenshot({ path: testInfo.outputPath('subagent-model-only-save.png'), fullPage: true });
+
+  const edited = 'Check the release notes.\nFlag incompatible changes.';
+  await instructions.fill(edited);
+  expect(await save()).toMatchObject({ expectedRevision: 'r2', inlineBody: edited });
+  await instructions.fill('');
+  expect(await save()).toMatchObject({ expectedRevision: 'r3', inlineBody: '' });
+  await expect(instructions).toHaveValue('');
+});
+
 test('a workspace child clears its legacy path and deletes only the reviewed revision', async ({ page }) => {
   await workspaceFixture(page);
   let child = { name: 'legacy', description: 'Review', workspaceMode: 'isolated', workspacePath: 'previous',

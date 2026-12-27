@@ -271,7 +271,7 @@ function SubagentEditor({ agentId, workspaceId, onChanged, readOnly = false }: P
         : await upsertSubagent(agentId, nameVal, req);
       if (!saved.revision) throw new Error('Missing saved subagent revision. Go back and reopen it.');
       setEditing(saved);
-      setForm(previous => ({ ...previous, workspacePath: saved.workspacePath ?? '' }));
+      setForm(formFromInfo(saved));
       setFormOk(true);
       await onChanged?.();
     } catch (e: unknown) {
