@@ -17,15 +17,20 @@
 package io.agentscope.durable.http;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.agentscope.durable.DurableException;
 import io.agentscope.durable.DurableJson;
+import io.agentscope.durable.DurableProtocol.Endpoint;
 import io.agentscope.durable.DurableTypes.Lease;
 import io.agentscope.durable.DurableTypes.SessionKey;
 import io.agentscope.durable.DurableTypes.SessionSpec;
@@ -46,11 +51,21 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /** Every storage recovery test also traverses the real versioned HTTP protocol. */
 class HttpBackendContractTest extends DurableBackendTest {
     private final List<WebFluxTestServer> servers = new ArrayList<>();
+
+    private final Lease snapshotLease =
+            new Lease(
+                    new ThreadKey(new SessionKey("test", "snapshot"), "main"),
+                    "turn",
+                    "owner",
+                    1,
+                    1);
+    private final List<String> workspace = List.of("workspace");
+    private final List<Boolean> scopedRequests = new ArrayList<>();
 
     @Override
     protected SessionBackend wrap(SessionBackend backend) {
@@ -70,7 +85,6 @@ class HttpBackendContractTest extends DurableBackendTest {
                     new SessionSpec(thread.session(), new ThreadBinding("test", "v1", "1"), null));
             client.submit(thread, "input", DurableJson.value("hello"));
             var lease = client.claim(thread, "owner", Duration.ofMinutes(1)).orElseThrow();
-            var workspace = List.of("workspace");
             client.resource(
                     lease,
                     new SessionResources.Request(
@@ -112,43 +126,106 @@ class HttpBackendContractTest extends DurableBackendTest {
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void scopedClientFiltersFullResponsesFromServersIgnoringOrRejectingSelection(boolean rejects) {
-        var workspace = List.of("workspace");
-        var version = new SessionResources.Version("branch", 2);
-        var value = DurableJson.value(Map.of("text", "visible"));
-        var visible = new SessionResources.Value(workspace, "note", value, 1);
-        var other = new SessionResources.Value(List.of("workspace", "child"), "note", value, 2);
-        var requests = new ArrayList<Boolean>();
+    private HttpSessionBackend snapshotClient(
+            boolean rejectsSelection,
+            SessionResources.Version requested,
+            SessionResources.Snapshot response) {
         var transport = mock(DurableHttp.class);
-        var lease =
-                new Lease(
-                        new ThreadKey(new SessionKey("test", "snapshot"), "main"),
-                        "turn",
-                        "owner",
-                        1,
-                        1);
-        when(transport.call(any(), any(), any()))
+        when(transport.call(eq(Endpoint.BACKEND), eq("resourceSnapshot"), any()))
                 .thenAnswer(
                         call -> {
                             Map<?, ?> payload = call.getArgument(2);
-                            assertEquals(lease, payload.get("lease"));
-                            assertEquals(version, payload.get("version"));
-                            requests.add(payload.containsKey("namespace"));
-                            if (rejects && payload.containsKey("namespace"))
-                                throw new DurableException(
-                                        DurableException.Code.INVALID,
-                                        "Value does not conform to Durable backendRequest");
-                            return DurableJson.value(
-                                    new SessionResources.Snapshot(
-                                            version, List.of(other, visible)));
+                            assertEquals(snapshotLease, payload.get("lease"));
+                            assertTrue(payload.containsKey("version"));
+                            assertEquals(requested, payload.get("version"));
+                            boolean scoped = payload.containsKey("namespace");
+                            scopedRequests.add(scoped);
+                            if (scoped) {
+                                assertEquals(workspace, payload.get("namespace"));
+                                if (rejectsSelection)
+                                    throw new DurableException(
+                                            DurableException.Code.INVALID,
+                                            "Value does not conform to Durable backendRequest");
+                            }
+                            return DurableJson.value(response);
                         });
+        return new HttpSessionBackend(transport);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, true", "true, true", "false, false", "true, false"})
+    void scopedClientFiltersFullResponsesFromServersIgnoringOrRejectingSelection(
+            boolean rejectsSelection, boolean pinned) {
+        var version = new SessionResources.Version("branch", 2);
+        var requested = pinned ? version : null;
+        var value = DurableJson.value(Map.of("text", "visible"));
+        var visible = new SessionResources.Value(workspace, "note", value, 1);
+        var other = new SessionResources.Value(List.of("workspace", "child"), "note", value, 2);
+        var client =
+                snapshotClient(
+                        rejectsSelection,
+                        requested,
+                        new SessionResources.Snapshot(version, List.of(other, visible)));
 
         assertEquals(
                 new SessionResources.Snapshot(version, List.of(visible)),
-                new HttpSessionBackend(transport).resourceSnapshot(lease, version, workspace));
-        assertEquals(rejects ? List.of(true, false) : List.of(true), requests);
+                client.resourceSnapshot(snapshotLease, requested, workspace));
+        assertEquals(rejectsSelection ? List.of(true, false) : List.of(true), scopedRequests);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, other, 2", "false, branch, 3", "true, other, 2", "true, branch, 3"})
+    void scopedClientRejectsWrongSnapshotVersion(
+            boolean rejectsSelection, String branch, long position) {
+        var requested = new SessionResources.Version("branch", 2);
+        var response =
+                new SessionResources.Snapshot(
+                        new SessionResources.Version(branch, position), List.of());
+        var client = snapshotClient(rejectsSelection, requested, response);
+
+        var error =
+                assertThrows(
+                        DurableException.class,
+                        () -> client.resourceSnapshot(snapshotLease, requested, workspace));
+        assertEquals(DurableException.Code.UNAVAILABLE, error.code());
+        assertEquals(rejectsSelection ? List.of(true, false) : List.of(true), scopedRequests);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"other, 2", "branch, 3"})
+    void fullClientRejectsWrongSnapshotVersion(String branch, long position) {
+        var requested = new SessionResources.Version("branch", 2);
+        var response =
+                new SessionResources.Snapshot(
+                        new SessionResources.Version(branch, position), List.of());
+        var client = snapshotClient(false, requested, response);
+
+        var error =
+                assertThrows(
+                        DurableException.class,
+                        () -> client.resourceSnapshot(snapshotLease, requested));
+        assertEquals(DurableException.Code.UNAVAILABLE, error.code());
+        assertEquals(List.of(false), scopedRequests);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "INVALID, Invalid resource request",
+        "UNAVAILABLE, Value does not conform to Durable backendRequest"
+    })
+    void scopedClientPropagatesOtherErrorsWithoutFallback(
+            DurableException.Code code, String message) {
+        var transport = mock(DurableHttp.class);
+        var error = new DurableException(code, message);
+        when(transport.call(any(), any(), any())).thenThrow(error);
+        var client = new HttpSessionBackend(transport);
+
+        assertSame(
+                error,
+                assertThrows(
+                        DurableException.class,
+                        () -> client.resourceSnapshot(snapshotLease, null, workspace)));
+        verify(transport).call(any(), any(), any());
     }
 
     @AfterEach
