@@ -25,21 +25,28 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.agentscope.durable.DurableException;
 import io.agentscope.durable.DurableJson;
 import io.agentscope.durable.DurableProtocol.Endpoint;
+import io.agentscope.durable.DurableTypes.ControlCommand;
+import io.agentscope.durable.DurableTypes.ControlKind;
 import io.agentscope.durable.DurableTypes.Lease;
 import io.agentscope.durable.DurableTypes.SessionKey;
 import io.agentscope.durable.DurableTypes.SessionSpec;
 import io.agentscope.durable.DurableTypes.ThreadBinding;
 import io.agentscope.durable.DurableTypes.ThreadKey;
+import io.agentscope.durable.HarnessContext;
 import io.agentscope.durable.SessionBackend;
 import io.agentscope.durable.SessionResources;
 import io.agentscope.durable.SessionResources.Operation;
 import io.agentscope.durable.TransactionalSessionBackend;
+import io.agentscope.durable.Wakeups;
+import io.agentscope.durable.agentscope.DurableWorkspaceStore;
 import io.agentscope.durable.store.ObjectStore;
 import io.agentscope.durable.store.RecordObjectStore;
 import io.agentscope.extensions.durable.jdbc.DurableBackendTest;
@@ -48,6 +55,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -122,6 +130,116 @@ class HttpBackendContractTest extends DurableBackendTest {
             assertEquals(
                     DurableException.Code.UNAVAILABLE,
                     assertThrows(DurableException.class, () -> client.resourceSnapshot(lease, null))
+                            .code());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, true", "true, true", "true, false"})
+    void workspaceSnapshotSharesOnlyAnExplicitFullFallbackWithinOneView(
+            boolean strictLegacy, boolean leaseChecksAvailable) {
+        try (var records = openStore()) {
+            var backend = spy(new TransactionalSessionBackend(records));
+            if (strictLegacy)
+                doThrow(
+                                new DurableException(
+                                        DurableException.Code.INVALID,
+                                        "Value does not conform to Durable backendRequest"))
+                        .when(backend)
+                        .resourceSnapshot(any(), any(), any());
+            if (!leaseChecksAvailable)
+                doThrow(
+                                new DurableException(
+                                        DurableException.Code.INVALID,
+                                        "Value does not conform to Durable backendRequest"))
+                        .when(backend)
+                        .leaseControl(any());
+            var client = wrap(backend).withWakeups(Wakeups.local());
+            var thread = snapshotLease.thread();
+            client.create(
+                    new SessionSpec(thread.session(), new ThreadBinding("test", "v1", "1"), null));
+            client.submit(thread, "input", DurableJson.value("hello"));
+            var lease = client.claim(thread, "owner", Duration.ofMinutes(2)).orElseThrow();
+            var store =
+                    new DurableWorkspaceStore(
+                            new HarnessContext(client, lease, new AtomicBoolean()));
+            var namespaces = List.of(workspace, List.of("workspace", "child"), List.of("notes"));
+            for (var ns : namespaces) store.put(ns, "note", Map.of("scope", ns));
+            var version = backend.frame(lease).resourceVersion();
+            int fullDownloads = strictLegacy ? (leaseChecksAvailable ? 1 : namespaces.size()) : 0;
+
+            for (int view = 1; view <= 2; view++) {
+                store.readSnapshotByNamespace(
+                        () -> {
+                            for (var ns : namespaces)
+                                assertEquals(ns, store.get(ns, "note").value().get("scope"));
+                            return null;
+                        });
+                verify(backend, times(view * (strictLegacy ? 1 : namespaces.size())))
+                        .resourceSnapshot(eq(lease), eq(version), any());
+                verify(backend, times(view * fullDownloads)).resourceSnapshot(lease, version);
+                verify(backend, times(strictLegacy ? view * (namespaces.size() - 1) : 0))
+                        .leaseControl(lease);
+            }
+            if (strictLegacy && leaseChecksAvailable) {
+                doThrow(new DurableException(DurableException.Code.UNAVAILABLE, "control offline"))
+                        .doCallRealMethod()
+                        .when(backend)
+                        .leaseControl(lease);
+                store.readSnapshotByNamespace(
+                        () -> {
+                            store.get(workspace, "note");
+                            var error =
+                                    assertThrows(
+                                            DurableException.class,
+                                            () -> store.get(namespaces.get(1), "note"));
+                            assertEquals(DurableException.Code.UNAVAILABLE, error.code());
+                            assertEquals("control offline", error.getMessage());
+                            return null;
+                        });
+            }
+            store.readSnapshotByNamespace(
+                    () -> {
+                        store.get(workspace, "note");
+                        client.release(lease, Duration.ZERO);
+                        assertEquals(
+                                DurableException.Code.FENCED,
+                                assertThrows(
+                                                DurableException.class,
+                                                () -> store.get(namespaces.get(1), "note"))
+                                        .code());
+                        return null;
+                    });
+            var next = client.claim(thread, "next", Duration.ofMinutes(2)).orElseThrow();
+            var recovered =
+                    new DurableWorkspaceStore(
+                            new HarnessContext(client, next, new AtomicBoolean()));
+            recovered.readSnapshotByNamespace(
+                    () -> {
+                        assertEquals(
+                                workspace, recovered.get(workspace, "note").value().get("scope"));
+                        client.control(
+                                thread,
+                                new ControlCommand(
+                                        next.turnId(),
+                                        "cancel",
+                                        ControlKind.CANCEL,
+                                        null,
+                                        null,
+                                        0));
+                        assertTrue(backend.frame(next).turn().cancellationRequested());
+                        var other = namespaces.get(1);
+                        assertEquals(other, recovered.get(other, "note").value().get("scope"));
+                        return null;
+                    });
+            verify(backend, times(strictLegacy ? 2 : 0)).resourceSnapshot(next, version);
+            assertEquals(
+                    DurableException.Code.FENCED,
+                    assertThrows(
+                                    DurableException.class,
+                                    () ->
+                                            store.readSnapshotByNamespace(
+                                                    () -> store.get(workspace, "note")))
                             .code());
         }
     }

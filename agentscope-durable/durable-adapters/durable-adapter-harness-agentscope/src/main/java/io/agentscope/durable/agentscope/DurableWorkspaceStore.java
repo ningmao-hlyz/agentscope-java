@@ -56,24 +56,20 @@ public final class DurableWorkspaceStore implements BaseStore {
         // Retain only the most recent prefix in each namespace while paging that directory.
         private final Map<List<String>, Listing> listings = new HashMap<>();
         private final SessionResources.Version base;
-        private final List<String> scope;
+        private final Supplier<SessionResources.Snapshot> snapshot;
         private final Map<Key, Long> applied = new HashMap<>();
         private boolean baseLoaded;
 
-        ReadView(SessionResources.Version base, List<String> scope) {
+        ReadView(SessionResources.Version base, Supplier<SessionResources.Snapshot> snapshot) {
             this.base = base;
-            this.scope = scope;
+            this.snapshot = snapshot;
         }
 
         private void loadBase() {
             if (baseLoaded) return;
             try (var timing =
                     PreparationTiming.start("workspace.snapshot", context.lease().turnId())) {
-                var snapshot =
-                        scope == null
-                                ? context.resourceSnapshot(base)
-                                : context.resourceSnapshot(base, scope);
-                for (var item : snapshot.values()) {
+                for (var item : snapshot.get().values()) {
                     var key = new Key(item.namespace(), item.key());
                     // Earlier writes and deletions in this view take precedence over the base.
                     if (!applied.containsKey(key)) values.put(key, item);
@@ -213,12 +209,18 @@ public final class DurableWorkspaceStore implements BaseStore {
     private Function<List<String>, ReadView> snapshotViews(
             SessionResources.Version version, boolean byNamespace) {
         if (!byNamespace) {
-            var full = new ReadView(version, null);
+            var full = new ReadView(version, () -> context.resourceSnapshot(version));
             return ns -> full;
         }
         // Finalization hooks may share this pinned view across worker threads.
         var views = new ConcurrentHashMap<List<String>, ReadView>();
-        return ns -> views.computeIfAbsent(List.copyOf(ns), key -> new ReadView(version, key));
+        Function<List<String>, SessionResources.Snapshot> snapshots =
+                version == null
+                        ? ns -> context.resourceSnapshot(null, ns)
+                        : context.pinnedResourceSnapshots(version);
+        return ns ->
+                views.computeIfAbsent(
+                        List.copyOf(ns), key -> new ReadView(version, () -> snapshots.apply(key)));
     }
 
     SessionResources.Version beginFinalization(SessionResources.Version version) {
