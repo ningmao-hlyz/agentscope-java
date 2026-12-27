@@ -1,0 +1,83 @@
+{
+  "head": "4e61b138c6c1ed81233bba7659722844066d004a",
+  "tree": "40d05ebcdfe757a021a4b2aa065249e27b8a63f8",
+  "platform": "Linux, one CPU",
+  "postgresql": "17.12",
+  "rocketmq": "5.5.1",
+  "haproxy": "3.2.2",
+  "jar_sha256": {
+    "agent-service": "b75c7b1478d4ddc196c9e7aad97688124b6a2b8c7c6f2e0cad58f3ec4ed82fe8",
+    "tool-worker": "b7fd457d0d5de7fb3e670f8cf999abfe4f6133cf540b04a126d5ce3e9c39a032",
+    "gateway": "8f7540ac05ae34dda317c886764b2d25854f9a7524271f7d0420f35e29adafc7"
+  },
+  "providers": {
+    "real": [
+      "PostgreSQL",
+      "RocketMQ NameServer/Broker/Proxy",
+      "Agent Service JVM + Durable JDBC",
+      "Gateway JVM in HAProxy modes",
+      "HAProxy public + hands in HAProxy modes",
+      "Tool Worker JVM and local shell in drain and workspace"
+    ],
+    "simulated": [
+      "OpenAI-compatible HTTP model replies",
+      "HTTP control-plane catalog, agent revision, session account and policy fixture"
+    ]
+  },
+  "case_exit": {
+    "workspace": 0,
+    "drain": 0,
+    "lease": 0
+  },
+  "distinct_runs": 23,
+  "success_events_per_run": 1,
+  "workspace": {
+    "sessions": 6,
+    "target_runs": 20,
+    "database_file_history_rows": 5
+  },
+  "drain": {
+    "drainDetectionSeconds": 0.522,
+    "sequence": [
+      "48",
+      "49",
+      95
+    ],
+    "sideEffects": 1,
+    "finalConnections": {
+      "public": {
+        "a": 3,
+        "b": 3
+      },
+      "hands": {
+        "a": 0,
+        "b": 1
+      }
+    },
+    "atDrain": {
+      "public": {
+        "a": 3,
+        "b": 0
+      },
+      "hands": {
+        "a": 0,
+        "b": 0
+      }
+    }
+  },
+  "active_lease": {
+    "epoch": [
+      2,
+      3
+    ],
+    "crashToBCallbackSeconds": 30.338,
+    "lossAfterExpiryMs": 1066,
+    "committedHistoryReplayed": true
+  },
+  "worker_to_b": {
+    "beforeStart": 0,
+    "afterRun": 1,
+    "delta": 1
+  },
+  "evidence_type": "Local process acceptance. Drain and lease measurements are single observations."
+}
