@@ -1,0 +1,101 @@
+{
+  "listing": {
+    "published_head": "c94aee53d34995eeb22e562d09cc6b1bd04fc67b",
+    "local_test_commit": "3c8f207b88bbc2aadb6fc135e286d4e6598e92c9",
+    "identical_tree": "a8a0d1a1237729945295ceb1bd771a9894cc3d36",
+    "single_logical_cpu": true,
+    "unprivileged_process": true,
+    "selected_suites": 9,
+    "counts": {
+      "passed": 430,
+      "skipped": 2
+    },
+    "skips": [
+      {
+        "suite": "io.agentscope.harness.agent.filesystem.FilesystemGlobTest",
+        "name": "hybridGlobMatchesLocalButNotRemoteNamesWithDifferentCase(Path)",
+        "status": "skipped"
+      },
+      {
+        "suite": "io.agentscope.harness.agent.filesystem.FilesystemGlobTest",
+        "name": "mountedLocalNamesKeepHostMatchingEvenThroughNestedViews(Path)",
+        "status": "skipped"
+      }
+    ]
+  },
+  "remote_only": {
+    "published_head": "45c38476b2b3bead42573a9d33414463bc0848dd",
+    "local_test_commit": "5b744320aca7ef71dfa918ad57157211613b3af0",
+    "identical_tree": "52a31e10c0281bf6c2d79d4674a66ed711463b92",
+    "single_logical_cpu": true,
+    "unprivileged_process": true,
+    "selected_suites": 33,
+    "counts": {
+      "passed": 626,
+      "skipped": 4
+    },
+    "skips": [
+      {
+        "suite": "io.agentscope.extensions.jdbc.integration.RemoteOnlyJdbcAddressIntegrationTest",
+        "name": "mysqlReopensShortIdsAndRejectsAnOversizedJournalBeforeTheModel",
+        "status": "skipped"
+      },
+      {
+        "suite": "io.agentscope.harness.agent.filesystem.FilesystemGlobTest",
+        "name": "hybridGlobMatchesLocalButNotRemoteNamesWithDifferentCase(Path)",
+        "status": "skipped"
+      },
+      {
+        "suite": "io.agentscope.harness.agent.filesystem.FilesystemGlobTest",
+        "name": "mountedLocalNamesKeepHostMatchingEvenThroughNestedViews(Path)",
+        "status": "skipped"
+      },
+      {
+        "suite": "io.agentscope.harness.agent.middleware.MemoryMaintenanceArchiveTest",
+        "name": "archivesHostLedgerAfterRealDockerSandboxRelease",
+        "status": "skipped"
+      }
+    ]
+  },
+  "postgresql": "17.12",
+  "database_cases": [
+    {
+      "suite": "io.agentscope.extensions.jdbc.integration.RemoteOnlyJdbcAddressIntegrationTest",
+      "name": "mysqlReopensShortIdsAndRejectsAnOversizedJournalBeforeTheModel",
+      "status": "skipped"
+    },
+    {
+      "suite": "io.agentscope.extensions.jdbc.integration.RemoteOnlyJdbcAddressIntegrationTest",
+      "name": "postgresRejectsAFileAddressTypeThatCanTruncateKeys",
+      "status": "passed"
+    },
+    {
+      "suite": "io.agentscope.extensions.jdbc.integration.RemoteOnlyJdbcAddressIntegrationTest",
+      "name": "postgresCommitsAndReopensBusinessIdsAndUuids",
+      "status": "passed"
+    },
+    {
+      "suite": "io.agentscope.extensions.postgresql.store.RemoteOnlyPostgresHarnessIntegrationTest",
+      "name": "acknowledgedFileWriteSurvivesDeathBeforeJournalHeadAdvances",
+      "status": "passed"
+    },
+    {
+      "suite": "io.agentscope.extensions.postgresql.store.RemoteOnlyPostgresHarnessIntegrationTest",
+      "name": "maintainsTaskRecordsFromLongSessionNamespacesAfterRebuild",
+      "status": "passed"
+    },
+    {
+      "suite": "io.agentscope.extensions.postgresql.store.RemoteOnlyPostgresHarnessIntegrationTest",
+      "name": "resumesConversationAndOrdinaryFilesFromNewProcess",
+      "status": "passed"
+    }
+  ],
+  "journal_marker_before_forced_exit": "BEFORE_HEAD_CAS 36 38",
+  "observed_process_sigkill": true,
+  "cleanup": {
+    "pg_stopped": true,
+    "passfile_removed": true,
+    "init_pass_removed": true,
+    "postmaster_pid_removed": true
+  }
+}
