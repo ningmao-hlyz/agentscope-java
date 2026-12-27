@@ -188,8 +188,8 @@ Durable 工作区适配器重放旧收据时仍保留原来的变更顺序。
 所有复制成功后才开始清理源键。
 多键移动期间，并发写者仍可修改文件。
 
-Overlay 搜索会调用自定义层覆写的 `grep`。任一层的沙箱报告截断时，`grep` 和 `glob` 会返回对应错误。
-目录列表保留远端名称中的字面反斜杠，因此文件 `notes\` 和目录 `notes/` 均可见。
+Overlay 搜索会调用自定义层覆写的 `grep`。普通工作区中任一层的沙箱报告输出截断时，`ls`、`grep` 和 `glob` 都会返回该错误。
+历史回放沿用原有的列举和搜索行为。普通目录列表保留远端名称中的字面反斜杠，因此文件 `notes\` 和目录 `notes/` 均可见。
 
 `BaseStore.listKeys(namespace, prefix, limit, offset)` 列出一个命名空间内的匹配键。
 `getMany(namespace, keys)` 按请求顺序返回存在的条目。默认列键通过 `search`

@@ -604,9 +604,12 @@ public class CompositeFilesystem implements AbstractFilesystem, WorkspaceGlob.Vi
 
     @Override
     public LsResult ls(RuntimeContext runtimeContext, String path) {
-        if (!requiresLegacyFilesystemReplay()) {
-            return scopedLs(runtimeContext, path);
-        }
+        return requiresLegacyFilesystemReplay()
+                ? OverlayFilesystem.withLegacyListing(() -> legacyLs(runtimeContext, path))
+                : scopedLs(runtimeContext, path);
+    }
+
+    private LsResult legacyLs(RuntimeContext runtimeContext, String path) {
         RouteResult route = routeForPath(path);
 
         if (route.routePrefix() != null) {

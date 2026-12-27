@@ -132,7 +132,8 @@ public abstract class BaseSandboxFilesystem implements AbstractSandboxFilesystem
 
         ExecuteResponse result = execute(runtimeContext, cmd, null);
         if (!result.isSuccess() || result.truncated()) {
-            return LsResult.fail(executeFailureMessage(result, "listing", path));
+            return new LsResult(
+                    executeFailureMessage(result, "listing", path), null, result.truncated());
         }
         String output = result.output() != null ? result.output().strip() : "";
 

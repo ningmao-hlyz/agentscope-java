@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.harness.agent.filesystem.CompositeFilesystem;
 import io.agentscope.harness.agent.filesystem.OverlayFilesystem;
 import io.agentscope.harness.agent.filesystem.model.EditResult;
 import io.agentscope.harness.agent.filesystem.model.ExecuteResponse;
@@ -105,7 +106,7 @@ class BaseSandboxFilesystemTest {
         }
 
         @Test
-        void truncatedSearchSurvivesEitherOverlayLayer() {
+        void truncatedListingAndSearchSurviveEitherOverlayLayer() {
             var partial = new FixedResponseFilesystem(new ExecuteResponse("partial", 0, true));
             var complete = new RemoteFilesystem(new InMemoryStore());
             assertTrue(complete.write(RT, "workspace/a.txt", "needle").isSuccess());
@@ -113,6 +114,7 @@ class BaseSandboxFilesystemTest {
                     List.of(
                             OverlayFilesystem.of(partial, complete),
                             OverlayFilesystem.of(complete, partial))) {
+                assertEquals(partial.ls(RT, "/workspace"), overlay.ls(RT, "/workspace"));
                 assertEquals(
                         partial.glob(RT, "*.txt", "/workspace"),
                         overlay.glob(RT, "*.txt", "/workspace"));
@@ -120,6 +122,26 @@ class BaseSandboxFilesystemTest {
                         partial.grep(RT, "needle", "/workspace", null),
                         overlay.grep(RT, "needle", "/workspace", null));
             }
+        }
+
+        @Test
+        void inheritedReplayKeepsTheHistoricalDirectoryListing() {
+            var partial = new FixedResponseFilesystem(new ExecuteResponse("partial", 0, true));
+            var complete = new RemoteFilesystem(new InMemoryStore());
+            assertTrue(complete.write(RT, "workspace/a.txt", "needle").isSuccess());
+            var overlay = OverlayFilesystem.of(partial, complete);
+            var historical =
+                    new RemoteFilesystem(
+                            new InMemoryStore() {
+                                @Override
+                                public boolean requiresLegacyFilesystemReplay() {
+                                    return true;
+                                }
+                            });
+
+            var routed = new CompositeFilesystem(overlay, Map.of("historical/", historical));
+            assertEquals(complete.ls(RT, "/workspace"), routed.ls(RT, "/workspace"));
+            assertEquals(partial.ls(RT, "/workspace"), overlay.ls(RT, "/workspace"));
         }
 
         @Test

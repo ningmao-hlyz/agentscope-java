@@ -92,6 +92,10 @@ class FilesystemGlobTest {
         for (var overlay :
                 List.of(OverlayFilesystem.of(remote, empty), OverlayFilesystem.of(empty, remote))) {
             assertEquals(entries, overlay.ls(RT, "/").entries());
+            var historical = mock(AbstractFilesystem.class);
+            when(historical.requiresLegacyFilesystemReplay()).thenReturn(true);
+            var routed = new CompositeFilesystem(overlay, Map.of("legacy/", historical));
+            assertTrue(routed.ls(RT, "/").entries().containsAll(entries));
         }
     }
 

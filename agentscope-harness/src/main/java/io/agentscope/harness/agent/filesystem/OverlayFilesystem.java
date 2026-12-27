@@ -80,6 +80,9 @@ public class OverlayFilesystem implements AbstractFilesystem, WorkspaceGlob.View
         return upper.journalStorage(rc);
     }
 
+    // Inherit listing completeness through nested views without changing their path matching.
+    private static final ThreadLocal<Boolean> LEGACY_LISTING = new ThreadLocal<>();
+
     private final AbstractFilesystem upper;
     private final AbstractFilesystem lower;
 
@@ -201,9 +204,29 @@ public class OverlayFilesystem implements AbstractFilesystem, WorkspaceGlob.View
 
     @Override
     public LsResult ls(RuntimeContext runtimeContext, String path) {
+        return requiresLegacyFilesystemReplay()
+                ? withLegacyListing(() -> listLayers(runtimeContext, path))
+                : listLayers(runtimeContext, path);
+    }
+
+    static LsResult withLegacyListing(Supplier<LsResult> listing) {
+        if (Boolean.TRUE.equals(LEGACY_LISTING.get())) return listing.get();
+        LEGACY_LISTING.set(true);
+        try {
+            return listing.get();
+        } finally {
+            LEGACY_LISTING.remove();
+        }
+    }
+
+    private LsResult listLayers(RuntimeContext runtimeContext, String path) {
         LsResult upperResult = lsOrNothing(upper, runtimeContext, path);
         LsResult lowerResult = lsOrNothing(lower, runtimeContext, path);
 
+        if (!Boolean.TRUE.equals(LEGACY_LISTING.get())) {
+            if (upperResult.truncated()) return upperResult;
+            if (lowerResult.truncated()) return lowerResult;
+        }
         if (!upperResult.isSuccess() && !lowerResult.isSuccess()) {
             return lowerResult;
         }

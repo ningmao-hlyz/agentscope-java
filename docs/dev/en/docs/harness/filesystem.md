@@ -210,8 +210,9 @@ when the pool defaults to `autoCommit=false`. Caller-managed transaction handles
 iteration order and may leave earlier destination writes visible on a backend failure.
 Source cleanup starts after all copies succeed. A multi-key move does not isolate concurrent writers.
 
-An overlay calls a custom layer's `grep` implementation and preserves a sandbox truncation error
-from either search layer (`grep` or `glob`). Directory listings preserve literal backslashes
+An overlay calls a custom layer's `grep` implementation. During normal workspace use,
+`ls`, `grep`, and `glob` return an error if either layer reports truncated sandbox output.
+Historical replay retains the original listing and search behavior. Ordinary directory listings preserve literal backslashes
 in remote names, so the file `notes\` and the directory `notes/` are both visible.
 
 `BaseStore.listKeys(namespace, prefix, limit, offset)` lists keys in one namespace.
