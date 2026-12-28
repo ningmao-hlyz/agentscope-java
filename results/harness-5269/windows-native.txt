@@ -1,0 +1,52 @@
+
+Microsoft Windows [Version 10.0.20348.587]
+e7f8228c2581a56d8eb6f0f0af67084229c7d65c
+VERSION=parent 
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+pattern=[!a].md native=false hits=[]
+pattern=[!a-z].md native=false hits=[]
+pattern=[a-z].md native=true hits=[team/host/A.md, team/store/A.md]
+cost overlay hits=100 get=0 listKeys=1 getMany=0
+cost mounted hits=100 get=0 listKeys=1 getMany=0
+VERSION=before 
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+pattern=[!a].md native=false hits=[team/host/A.md, team/store/A.md]
+pattern=[!a-z].md native=false hits=[team/host/A.md, team/store/A.md]
+pattern=[a-z].md native=true hits=[team/host/A.md]
+cost overlay hits=100 get=200 listKeys=201 getMany=0
+cost mounted hits=100 get=400 listKeys=401 getMany=0
+VERSION=candidate 
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+pattern=[!a].md native=false hits=[team/store/A.md]
+pattern=[!a-z].md native=false hits=[team/store/A.md]
+pattern=[a-z].md native=true hits=[team/host/A.md]
+cost overlay hits=100 get=0 listKeys=1 getMany=0
+cost mounted hits=100 get=0 listKeys=2 getMany=0
+os=Windows 10 java=17.0.21.1 provider=sun.nio.fs.WindowsFileSystemProvider
+test filesystem=NTFS
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+
+Test run finished after 27058 ms
+[         2 containers found      ]
+[         0 containers skipped    ]
+[         2 containers started    ]
+[         0 containers aborted    ]
+[         2 containers successful ]
+[         0 containers failed     ]
+[         4 tests found           ]
+[         0 tests skipped         ]
+[         4 tests started         ]
+[         0 tests aborted         ]
+[         4 tests successful      ]
+[         0 tests failed          ]
+
+EXITCODE=0 

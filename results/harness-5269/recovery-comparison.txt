@@ -1,0 +1,17 @@
+Parent 3699806a2
+failed=false retained=false reasoningInputs=[[pending], [], []] firstPoll=[s, healthy] nextPoll=[s]
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+
+Before c94aee53d
+failed=true retained=false reasoningInputs=[[], []] firstPoll=[] nextPoll=[s, healthy]
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+
+After e7f8228c2
+failed=true retained=true reasoningInputs=[[pending], []] firstPoll=[healthy] nextPoll=[s]
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
